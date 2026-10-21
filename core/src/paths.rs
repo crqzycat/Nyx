@@ -39,3 +39,26 @@ impl Dirs {
         self.root.join("versions").join(id).join(format!("{id}.jar"))
     }
 }
+
+impl Dirs {
+    pub fn libraries_root(&self) -> PathBuf {
+        self.root.join("libraries")
+    }
+
+    pub fn assets_root(&self) -> PathBuf {
+        self.root.join("assets")
+    }
+
+    pub fn natives(&self, version_id: &str) -> PathBuf {
+        self.root.join("versions").join(version_id).join("natives")
+    }
+
+    /// Folder for Java runtimes downloaded by Nyx.
+    pub fn runtime_dir(&self) -> PathBuf {
+        self.root.join("runtime")
+    }
+
+    pub fn runtime(&self, major: u32) -> PathBuf {
+        self.runtime_dir().join(major.to_string())
+    }
+}
