@@ -1,0 +1,15 @@
+//! Nyx core: launcher logic without any UI dependency.
+
+pub mod download;
+pub mod install;
+pub mod manifest;
+pub mod paths;
+pub mod rules;
+pub mod version;
+
+/// Shared HTTP client with a Nyx user agent.
+pub fn http_client() -> reqwest::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(concat!("Nyx/", env!("CARGO_PKG_VERSION")))
+        .build()
+}
