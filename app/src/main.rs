@@ -5,6 +5,8 @@ use nyx_core::{
     fabric, http_client,
     instance::{launch_instance, Auth, Instance, Loader},
     manifest::fetch_manifest,
+    modrinth::{self, SearchHit},
+    mods::{self, InstalledMod, ModEntry},
     paths::Dirs,
 };
 use serde_json::json;
@@ -69,6 +71,97 @@ async fn release_versions(
         .filter(|v| supported.as_ref().map_or(true, |s| s.contains(&v.id)))
         .map(|v| v.id)
         .collect())
+}
+
+#[tauri::command]
+async fn get_instance(state: State<'_, AppState>, id: String) -> Result<Instance, String> {
+    Instance::load(&state.dirs, &id).await.map_err(err)
+}
+
+#[tauri::command]
+async fn update_instance_settings(
+    state: State<'_, AppState>,
+    id: String,
+    min_mem_mb: u32,
+    max_mem_mb: u32,
+    jvm_args: String,
+) -> Result<Instance, String> {
+    if min_mem_mb < 256 || max_mem_mb < min_mem_mb || max_mem_mb > 65536 {
+        return Err("Memory: min must be at least 256 MB, not above max, and max at most 65536 MB".into());
+    }
+    let mut instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    instance.min_mem_mb = min_mem_mb;
+    instance.max_mem_mb = max_mem_mb;
+    instance.extra_jvm_args = jvm_args.split_whitespace().map(String::from).collect();
+    instance.save(&state.dirs).await.map_err(err)?;
+    Ok(instance)
+}
+
+#[tauri::command]
+async fn open_folder(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    let dir = instance.game_dir(&state.dirs);
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let opener = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener).arg(&dir).spawn().map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn search_mods(
+    state: State<'_, AppState>,
+    id: String,
+    query: String,
+    offset: u32,
+) -> Result<Vec<SearchHit>, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    if instance.loader != Loader::Fabric {
+        return Err("Mods need a Fabric instance".into());
+    }
+    modrinth::search(&state.client, &query, &instance.mc_version, "fabric", offset)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn list_mods(state: State<'_, AppState>, id: String) -> Result<Vec<ModEntry>, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    mods::list_mods(&state.dirs, &instance).await.map_err(err)
+}
+
+#[tauri::command]
+async fn install_mod(
+    state: State<'_, AppState>,
+    id: String,
+    project_id: String,
+) -> Result<Vec<InstalledMod>, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    mods::install_mod(&state.client, &state.dirs, &instance, &project_id)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn toggle_mod(
+    state: State<'_, AppState>,
+    id: String,
+    filename: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    mods::set_enabled(&state.dirs, &instance, &filename, enabled).await.map_err(err)
+}
+
+#[tauri::command]
+async fn remove_mod(state: State<'_, AppState>, id: String, filename: String) -> Result<(), String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    mods::remove_mod(&state.dirs, &instance, &filename).await.map_err(err)
 }
 
 /// Name of the saved Microsoft account, if there is one.
@@ -159,7 +252,15 @@ fn main() {
             release_versions,
             account,
             login,
-            play
+            play,
+            get_instance,
+            update_instance_settings,
+            open_folder,
+            search_mods,
+            list_mods,
+            install_mod,
+            toggle_mod,
+            remove_mod
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nyx");

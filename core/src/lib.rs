@@ -8,6 +8,8 @@ pub mod instance;
 pub mod java;
 pub mod launch;
 pub mod manifest;
+pub mod modrinth;
+pub mod mods;
 pub mod paths;
 pub mod rules;
 pub mod version;
@@ -15,6 +17,6 @@ pub mod version;
 /// Shared HTTP client with a Nyx user agent.
 pub fn http_client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
-        .user_agent(concat!("Nyx/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("crqzycat/Nyx/", env!("CARGO_PKG_VERSION")))
         .build()
 }
