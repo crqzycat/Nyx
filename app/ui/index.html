@@ -465,13 +465,23 @@ async function searchMods() {
   renderResults();
 }
 
+// Installs run one after another. Keys look like "<instance id>:<project id>".
+const installQueue = [];
+const queuedKeys = new Set(); // waiting or running
+let runningKey = null;
+let installing = false;
+
 function renderResults() {
   const box = $('#results');
   box.replaceChildren();
   for (const h of hits) {
-    const done = installedIds.has(h.project_id);
-    const btn = el('button', { className: 'primary small', textContent: done ? 'Installed' : 'Install', disabled: done });
-    btn.onclick = () => installMod(h, btn);
+    const key = current.id + ':' + h.project_id;
+    let label = 'Install';
+    if (installedIds.has(h.project_id)) label = 'Installed';
+    else if (key === runningKey) label = 'Installing…';
+    else if (queuedKeys.has(key)) label = 'Queued';
+    const btn = el('button', { className: 'primary small', textContent: label, disabled: label !== 'Install' });
+    btn.onclick = () => installMod(h);
     box.append(el('div', { className: 'item' },
       icon(h.icon_url),
       el('div', { className: 'grow' },
@@ -481,19 +491,35 @@ function renderResults() {
   }
 }
 
-async function installMod(hit, btn) {
-  btn.disabled = true;
-  btn.textContent = 'Installing…';
-  try {
-    const added = await invoke('install_mod', { id: current.id, projectId: hit.project_id });
-    setStatus(added.length ? 'Installed ' + added.map((m) => m.title).join(', ') : 'Already installed');
-  } catch (e) {
-    setStatus(String(e), true);
-    btn.disabled = false;
-    btn.textContent = 'Install';
-    return;
+function installMod(hit) {
+  const key = current.id + ':' + hit.project_id;
+  if (queuedKeys.has(key)) return;
+  queuedKeys.add(key);
+  installQueue.push({ key, id: current.id, hit });
+  renderResults();
+  processQueue();
+}
+
+async function processQueue() {
+  if (installing) return;
+  installing = true;
+  while (installQueue.length) {
+    const item = installQueue.shift();
+    runningKey = item.key;
+    const waiting = installQueue.length ? ` (${installQueue.length} more queued)` : '';
+    setStatus(`Installing ${item.hit.title}…${waiting}`);
+    if (current && current.id === item.id) renderResults();
+    try {
+      const added = await invoke('install_mod', { id: item.id, projectId: item.hit.project_id });
+      setStatus(added.length ? 'Installed ' + added.map((m) => m.title).join(', ') : 'Already installed');
+    } catch (e) {
+      setStatus(`${item.hit.title}: ${e}`, true);
+    }
+    runningKey = null;
+    queuedKeys.delete(item.key);
+    if (current && current.id === item.id) await loadInstalled();
   }
-  await loadInstalled();
+  installing = false;
 }
 
 async function toggleMod(filename, enabled) {

@@ -15,6 +15,8 @@ use tauri::{AppHandle, Emitter, State};
 struct AppState {
     dirs: Dirs,
     client: reqwest::Client,
+    /// Only one mod operation at a time, they all write `mods.json`.
+    mods_lock: tokio::sync::Mutex<()>,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -141,6 +143,7 @@ async fn install_mod(
     id: String,
     project_id: String,
 ) -> Result<Vec<InstalledMod>, String> {
+    let _guard = state.mods_lock.lock().await;
     let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
     mods::install_mod(&state.client, &state.dirs, &instance, &project_id)
         .await
@@ -154,12 +157,14 @@ async fn toggle_mod(
     filename: String,
     enabled: bool,
 ) -> Result<(), String> {
+    let _guard = state.mods_lock.lock().await;
     let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
     mods::set_enabled(&state.dirs, &instance, &filename, enabled).await.map_err(err)
 }
 
 #[tauri::command]
 async fn remove_mod(state: State<'_, AppState>, id: String, filename: String) -> Result<(), String> {
+    let _guard = state.mods_lock.lock().await;
     let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
     mods::remove_mod(&state.dirs, &instance, &filename).await.map_err(err)
 }
@@ -242,6 +247,7 @@ fn main() {
     let state = AppState {
         dirs: Dirs::default_root().expect("could not find the home directory"),
         client: http_client().expect("could not create the HTTP client"),
+        mods_lock: tokio::sync::Mutex::new(()),
     };
     tauri::Builder::default()
         .manage(state)

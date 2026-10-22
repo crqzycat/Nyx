@@ -12,3 +12,4 @@ tauri = { version = "2", features = [] }
 nyx-core = { path = "../core" }
 reqwest.workspace = true
 serde_json.workspace = true
+tokio = { workspace = true, features = ["sync"] }
