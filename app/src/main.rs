@@ -10,7 +10,7 @@ use nyx_core::{
     paths::Dirs,
 };
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::oneshot;
 
@@ -21,6 +21,10 @@ struct AppState {
     mods_lock: tokio::sync::Mutex<()>,
     /// Running games by instance id. Sending on the channel kills the game.
     running: tokio::sync::Mutex<HashMap<String, oneshot::Sender<()>>>,
+    /// Instances that are starting or running (at most one game per instance).
+    active: tokio::sync::Mutex<HashSet<String>>,
+    /// Downloads for several starting instances must not run at the same time (shared files).
+    install_lock: tokio::sync::Mutex<()>,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -55,6 +59,9 @@ async fn create_instance(
 
 #[tauri::command]
 async fn delete_instance(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    if state.active.lock().await.contains(&id) {
+        return Err("Stop the instance before deleting it".into());
+    }
     Instance::delete(&state.dirs, &id).await.map_err(err)
 }
 
@@ -202,23 +209,17 @@ async fn stop(state: State<'_, AppState>, id: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Starts the install/launch in the background and reports through the events
-/// `status`, `progress` and `login-code`.
-#[tauri::command]
-async fn play(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    id: String,
-    player: String,
+async fn prepare_play(
+    app: &AppHandle,
+    dirs: &Dirs,
+    client: &reqwest::Client,
+    id: &str,
     online: bool,
-) -> Result<(), String> {
-    let dirs = state.dirs.clone();
-    let client = state.client.clone();
-    let mut instance = Instance::load(&dirs, &id).await.map_err(err)?;
-
+) -> Result<(Instance, Option<Account>), String> {
+    let instance = Instance::load(dirs, id).await.map_err(err)?;
     let account = if online {
         let login_app = app.clone();
-        let acc = ensure_account(&client, &client_id()?, &dirs.account_file(), move |dc| {
+        let acc = ensure_account(client, &client_id()?, &dirs.account_file(), move |dc| {
             let _ = login_app.emit(
                 "login-code",
                 json!({ "url": dc.verification_uri, "code": dc.user_code }),
@@ -230,33 +231,71 @@ async fn play(
     } else {
         None
     };
+    Ok((instance, account))
+}
+
+/// Starts the install/launch in the background and reports through the events
+/// `status`, `progress` (both with the instance `id`) and `login-code`.
+/// Several instances can run at the same time.
+#[tauri::command]
+async fn play(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    player: String,
+    online: bool,
+) -> Result<(), String> {
+    if !state.active.lock().await.insert(id.clone()) {
+        return Err("This instance is already running".into());
+    }
+    let dirs = state.dirs.clone();
+    let client = state.client.clone();
+    let (mut instance, account) = match prepare_play(&app, &dirs, &client, &id, online).await {
+        Ok(v) => v,
+        Err(e) => {
+            state.active.lock().await.remove(&id);
+            return Err(e);
+        }
+    };
 
     tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
         let auth = match &account {
             Some(a) => Auth::Online(a),
             None => Auth::Offline(&player),
         };
-        let _ = app.emit("status", json!({ "state": "installing" }));
+        let _ = app.emit("status", json!({ "id": id, "state": "installing" }));
         let progress_app = app.clone();
-        let result = launch_instance(&client, &dirs, &mut instance, auth, move |done, total| {
-            let _ = progress_app.emit("progress", json!({ "done": done, "total": total }));
-        })
-        .await;
+        let progress_id = id.clone();
+        let result = {
+            let _install = state.install_lock.lock().await;
+            launch_instance(&client, &dirs, &mut instance, auth, move |done, total| {
+                let _ = progress_app.emit(
+                    "progress",
+                    json!({ "id": progress_id, "done": done, "total": total }),
+                );
+            })
+            .await
+        };
         match result {
             Ok(mut child) => {
-                let state = app.state::<AppState>();
                 let (stop_tx, stop_rx) = oneshot::channel::<()>();
                 state.running.lock().await.insert(id.clone(), stop_tx);
-                let _ = app.emit("status", json!({ "state": "running" }));
+                let _ = app.emit("status", json!({ "id": id, "state": "running" }));
                 tokio::select! {
                     _ = child.wait() => {}
                     _ = stop_rx => { let _ = child.kill().await; }
                 }
                 state.running.lock().await.remove(&id);
-                let _ = app.emit("status", json!({ "state": "exited" }));
+                state.active.lock().await.remove(&id);
+                let _ = app.emit("status", json!({ "id": id, "state": "exited" }));
             }
             Err(e) => {
-                let _ = app.emit("status", json!({ "state": "error", "message": err(e) }));
+                state.active.lock().await.remove(&id);
+                let _ = app.emit(
+                    "status",
+                    json!({ "id": id, "state": "error", "message": err(e) }),
+                );
             }
         }
     });
@@ -269,6 +308,8 @@ fn main() {
         client: http_client().expect("could not create the HTTP client"),
         mods_lock: tokio::sync::Mutex::new(()),
         running: tokio::sync::Mutex::new(HashMap::new()),
+        active: tokio::sync::Mutex::new(HashSet::new()),
+        install_lock: tokio::sync::Mutex::new(()),
     };
     tauri::Builder::default()
         .manage(state)

@@ -271,7 +271,8 @@ const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const win = window.__TAURI__.window.getCurrentWindow();
 const $ = (s) => document.querySelector(s);
-let busy = false;
+const games = {}; // instance id -> 'starting' | 'running'
+const names = {}; // instance id -> display name
 
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -310,14 +311,11 @@ function setStatus(text, isError = false) {
   s.className = isError ? 'error' : '';
 }
 
-// Game state: only one game at a time. activeId is the instance that is starting or running.
-let activeId = null;
-let gameState = 'idle'; // idle | starting | running
-
+// Several games can run at the same time.
 function playState(id) {
-  if (activeId === id && gameState === 'running') return { text: 'Stop', danger: true, disabled: false };
-  if (activeId === id && gameState === 'starting') return { text: 'Starting…', danger: false, disabled: true };
-  return { text: 'Play', danger: false, disabled: busy };
+  if (games[id] === 'running') return { text: 'Stop', danger: true, disabled: false };
+  if (games[id] === 'starting') return { text: 'Starting…', danger: false, disabled: true };
+  return { text: 'Play', danger: false, disabled: false };
 }
 
 function applyPlayState(btn, id) {
@@ -330,20 +328,23 @@ function applyPlayState(btn, id) {
 function updateButtons() {
   document.querySelectorAll('.play[data-id]').forEach((b) => applyPlayState(b, b.dataset.id));
   if (current) applyPlayState($('#dPlay'), current.id);
-  document.querySelectorAll('.del, .new-card').forEach((b) => (b.disabled = busy));
+  document.querySelectorAll('.del[data-id]').forEach((b) => (b.disabled = !!games[b.dataset.id]));
 }
 
-function setBusy(value) {
-  busy = value;
-  if (!busy) $('#bar').style.display = 'none';
-  updateButtons();
-}
+const anyStarting = () => Object.values(games).includes('starting');
+const instName = (id) => names[id] || id;
 
 function coverStyle(id) {
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 60;
   h += 250;
   return `background:linear-gradient(135deg, hsl(${h} 55% 34%), hsl(${h + 35} 60% 16%))`;
+}
+
+function delButton(i) {
+  const btn = el('button', { className: 'del', textContent: '✕', title: 'Delete', onclick: (e) => { e.stopPropagation(); remove(i); } });
+  btn.dataset.id = i.id;
+  return btn;
 }
 
 function playButton(id) {
@@ -357,6 +358,7 @@ async function refresh() {
   const grid = $('#grid');
   grid.replaceChildren();
   for (const i of list) {
+    names[i.id] = i.name;
     const loader = i.loader === 'fabric' ? 'Fabric' + (i.loader_version ? ' ' + i.loader_version : '') : 'Vanilla';
     grid.append(el('div', { className: 'card', onclick: () => openDetail(i.id) },
       el('div', { className: 'cover', style: coverStyle(i.id), textContent: (i.name[0] || '?').toUpperCase() }),
@@ -366,44 +368,38 @@ async function refresh() {
           el('span', { className: 'chip', textContent: i.mc_version }),
           el('span', { className: 'chip', textContent: loader })),
         playButton(i.id)),
-      el('button', { className: 'del', textContent: '✕', title: 'Delete', disabled: busy, onclick: (e) => { e.stopPropagation(); remove(i); } })));
+      delButton(i)));
   }
-  grid.append(el('button', { className: 'new-card', disabled: busy, onclick: openNew },
+  grid.append(el('button', { className: 'new-card', onclick: openNew },
     el('span', { textContent: '+' }), 'New instance'));
   updateButtons();
 }
 
 function toggleGame(id) {
-  if (activeId === id && gameState === 'running') stopGame(id);
-  else play(id);
+  if (games[id] === 'running') stopGame(id);
+  else if (!games[id]) play(id);
 }
 
 async function stopGame(id) {
-  setStatus('Stopping…');
+  setStatus(`${instName(id)}: Stopping…`);
   try { await invoke('stop', { id }); } catch (e) { setStatus(String(e), true); }
 }
 
-function resetGame() {
-  activeId = null;
-  gameState = 'idle';
-  setBusy(false);
-}
-
 async function play(id) {
-  if (busy) return;
-  activeId = id;
-  gameState = 'starting';
-  setBusy(true);
-  setStatus('Preparing…');
+  games[id] = 'starting';
+  updateButtons();
+  setStatus(`${instName(id)}: Preparing…`);
   try {
     await invoke('play', { id, player: $('#player').value.trim() || 'Player', online: $('#online').checked });
   } catch (e) {
-    setStatus(String(e), true);
-    resetGame();
+    setStatus(`${instName(id)}: ${e}`, true);
+    delete games[id];
+    updateButtons();
   }
 }
 
 async function remove(i) {
+  if (games[i.id]) { setStatus('Stop the instance before deleting it', true); return; }
   if (!(await confirmDialog(`Delete "${i.name}"?`, 'Worlds and mods of this instance will be lost.', 'Delete'))) return;
   try { await invoke('delete_instance', { id: i.id }); } catch (e) { setStatus(String(e), true); }
   refresh();
@@ -464,19 +460,23 @@ listen('login-code', (e) => {
 });
 
 listen('progress', (e) => {
-  const { done, total } = e.payload;
+  const { id, done, total } = e.payload;
   $('#bar').style.display = 'block';
   $('#bar div').style.width = (total ? (done / total) * 100 : 0) + '%';
-  setStatus(`Downloading ${done} / ${total}`);
+  setStatus(`${instName(id)}: Downloading ${done} / ${total}`);
 });
 
 listen('status', (e) => {
-  const s = e.payload;
+  const { id, state, message } = e.payload;
+  const name = instName(id);
   if ($('#loginDialog').open) $('#loginDialog').close();
-  if (s.state === 'installing') setStatus('Checking files…');
-  if (s.state === 'running') { gameState = 'running'; $('#bar').style.display = 'none'; setStatus('Minecraft is running'); updateButtons(); }
-  if (s.state === 'exited') { setStatus('Minecraft closed'); resetGame(); refresh(); }
-  if (s.state === 'error') { setStatus(s.message, true); resetGame(); }
+  if (state === 'installing') setStatus(`${name}: Checking files…`);
+  if (state === 'running') { games[id] = 'running'; setStatus(`${name} is running`); }
+  if (state === 'exited') { delete games[id]; setStatus(`${name} closed`); }
+  if (state === 'error') { delete games[id]; setStatus(`${name}: ${message}`, true); }
+  if (state !== 'installing' && !anyStarting()) $('#bar').style.display = 'none';
+  updateButtons();
+  if (state === 'running' || state === 'exited') refresh();
 });
 
 // ---------- instance detail ----------
@@ -499,6 +499,7 @@ async function openDetail(id) {
   try { current = await invoke('get_instance', { id }); } catch (e) { setStatus(String(e), true); return; }
   const isFabric = current.loader === 'fabric';
   const loader = isFabric ? 'Fabric' + (current.loader_version ? ' ' + current.loader_version : '') : 'Vanilla';
+  names[current.id] = current.name;
   $('#dName').textContent = current.name;
   $('#dChips').replaceChildren(
     el('span', { className: 'chip', textContent: current.mc_version }),

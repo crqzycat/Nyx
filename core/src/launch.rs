@@ -102,6 +102,9 @@ fn extract_natives(jars: &[PathBuf], dir: &Path) -> Result<()> {
                 continue;
             }
             let out = dir.join(&name);
+            if out.metadata().map(|m| m.len() == entry.size()).unwrap_or(false) {
+                continue;
+            }
             if let Some(parent) = out.parent() {
                 std::fs::create_dir_all(parent)?;
             }
