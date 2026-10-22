@@ -1,5 +1,7 @@
 //! Fabric support: loads the loader profile from Fabric's meta API and merges it into the vanilla version.
 
+use std::collections::HashSet;
+
 use anyhow::{Context, Result};
 use serde::Deserialize;
 
@@ -34,6 +36,23 @@ pub async fn latest_loader(client: &reqwest::Client, mc: &str) -> Result<String>
         .or(list.first())
         .map(|e| e.loader.version.clone())
         .with_context(|| format!("Fabric does not support Minecraft {mc}"))
+}
+
+#[derive(Deserialize)]
+struct GameEntry {
+    version: String,
+}
+
+/// All Minecraft versions Fabric supports (Fabric starts at 1.14, there is nothing older).
+pub async fn supported_game_versions(client: &reqwest::Client) -> Result<HashSet<String>> {
+    let list: Vec<GameEntry> = client
+        .get("https://meta.fabricmc.net/v2/versions/game")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    Ok(list.into_iter().map(|g| g.version).collect())
 }
 
 #[derive(Deserialize)]

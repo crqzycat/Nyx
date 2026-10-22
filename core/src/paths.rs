@@ -68,3 +68,13 @@ impl Dirs {
         self.root.join("account.json")
     }
 }
+
+impl Dirs {
+    pub fn instances_dir(&self) -> PathBuf {
+        self.root.join("instances")
+    }
+
+    pub fn instance_dir(&self, id: &str) -> PathBuf {
+        self.instances_dir().join(id)
+    }
+}

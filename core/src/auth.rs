@@ -296,3 +296,24 @@ pub async fn refresh_account(
     let ms = refresh_ms(client, client_id, &account.ms_refresh_token).await?;
     account_from_ms(client, ms).await
 }
+
+/// Loads the saved account, refreshes it if the token ran out, or starts a new login.
+/// The result is saved to `path`.
+pub async fn ensure_account(
+    client: &reqwest::Client,
+    client_id: &str,
+    path: &Path,
+    on_code: impl FnOnce(&DeviceCode),
+) -> Result<Account> {
+    let refreshed = match Account::load(path).await? {
+        Some(acc) if acc.token_valid() => return Ok(acc),
+        Some(acc) => refresh_account(client, client_id, &acc).await.ok(),
+        None => None,
+    };
+    let account = match refreshed {
+        Some(acc) => acc,
+        None => login_with_device_code(client, client_id, on_code).await?,
+    };
+    account.save(path).await?;
+    Ok(account)
+}
