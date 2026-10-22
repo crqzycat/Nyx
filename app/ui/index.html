@@ -111,6 +111,8 @@
   .del-btn { background:transparent; color:var(--dim); padding:6px 9px; }
   .del-btn:hover:not(:disabled) { color:var(--danger); background:transparent; }
   .note { color:var(--dim); }
+  .danger { background:var(--danger); box-shadow:0 4px 0 #991b1b; }
+  .primary.danger:hover:not(:disabled) { background:#f87171; }
   /* dark scrollbars */
   ::-webkit-scrollbar { width:10px; height:10px; }
   ::-webkit-scrollbar-track { background:transparent; }
@@ -234,6 +236,17 @@
   </form>
 </dialog>
 
+<dialog id="confirmDialog">
+  <form method="dialog">
+    <h3 id="confirmTitle"></h3>
+    <div class="note" id="confirmText"></div>
+    <div class="row">
+      <button value="cancel">Cancel</button>
+      <button value="ok" class="primary danger" id="confirmOk">Remove</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="loginDialog">
   <div class="dbody">
     <h3>Microsoft login</h3>
@@ -268,6 +281,19 @@ function showTab(name) {
 }
 document.querySelectorAll('.nav-btn').forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 $('#avatar').onclick = () => showTab('settings');
+
+// In-app replacement for window.confirm(). Resolves to true only for the confirm button.
+function confirmDialog(title, text, okLabel = 'Remove') {
+  return new Promise((resolve) => {
+    const d = $('#confirmDialog');
+    $('#confirmTitle').textContent = title;
+    $('#confirmText').textContent = text;
+    $('#confirmOk').textContent = okLabel;
+    d.returnValue = 'cancel';
+    d.onclose = () => resolve(d.returnValue === 'ok');
+    d.showModal();
+  });
+}
 
 function setStatus(text, isError = false) {
   const s = $('#status');
@@ -321,7 +347,7 @@ async function play(id) {
 }
 
 async function remove(i) {
-  if (!confirm(`Delete "${i.name}"? Worlds and mods of this instance will be lost.`)) return;
+  if (!(await confirmDialog(`Delete "${i.name}"?`, 'Worlds and mods of this instance will be lost.', 'Delete'))) return;
   try { await invoke('delete_instance', { id: i.id }); } catch (e) { setStatus(String(e), true); }
   refresh();
 }
@@ -528,7 +554,7 @@ async function toggleMod(filename, enabled) {
 }
 
 async function removeMod(m, name) {
-  if (!confirm(`Remove "${name}"?`)) return;
+  if (!(await confirmDialog(`Remove "${name}"?`, 'The mod file will be deleted from this instance.', 'Remove'))) return;
   try { await invoke('remove_mod', { id: current.id, filename: m.filename }); } catch (e) { setStatus(String(e), true); }
   loadInstalled();
 }
