@@ -23,6 +23,8 @@ pub struct VersionJson {
     /// Old format (< 1.13).
     pub minecraft_arguments: Option<String>,
     pub java_version: Option<JavaVersion>,
+    /// Set for loader profiles (Fabric): the vanilla version they build on.
+    pub inherits_from: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -117,4 +119,11 @@ pub async fn load_version(
     )
     .await?;
     Ok(serde_json::from_slice(&tokio::fs::read(&path).await?)?)
+}
+
+impl VersionJson {
+    /// Id of the version whose client jar is used (vanilla version for loader profiles).
+    pub fn jar_id(&self) -> &str {
+        self.inherits_from.as_deref().unwrap_or(&self.id)
+    }
 }

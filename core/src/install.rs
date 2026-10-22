@@ -108,7 +108,7 @@ pub async fn install_version(
     let mut classpath = Vec::new();
     let mut native_jars = Vec::new();
 
-    let client_jar = dirs.client_jar(&v.id);
+    let client_jar = dirs.client_jar(v.jar_id());
     seen.insert(client_jar.clone());
     tasks.push(DownloadTask {
         url: v.downloads.client.url.clone(),
