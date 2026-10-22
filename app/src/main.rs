@@ -10,13 +10,17 @@ use nyx_core::{
     paths::Dirs,
 };
 use serde_json::json;
-use tauri::{AppHandle, Emitter, State};
+use std::collections::HashMap;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::oneshot;
 
 struct AppState {
     dirs: Dirs,
     client: reqwest::Client,
     /// Only one mod operation at a time, they all write `mods.json`.
     mods_lock: tokio::sync::Mutex<()>,
+    /// Running games by instance id. Sending on the channel kills the game.
+    running: tokio::sync::Mutex<HashMap<String, oneshot::Sender<()>>>,
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -189,6 +193,15 @@ async fn login(app: AppHandle, state: State<'_, AppState>) -> Result<String, Str
     Ok(acc.name)
 }
 
+/// Kills the running game of this instance.
+#[tauri::command]
+async fn stop(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    if let Some(tx) = state.running.lock().await.remove(&id) {
+        let _ = tx.send(());
+    }
+    Ok(())
+}
+
 /// Starts the install/launch in the background and reports through the events
 /// `status`, `progress` and `login-code`.
 #[tauri::command]
@@ -231,8 +244,15 @@ async fn play(
         .await;
         match result {
             Ok(mut child) => {
+                let state = app.state::<AppState>();
+                let (stop_tx, stop_rx) = oneshot::channel::<()>();
+                state.running.lock().await.insert(id.clone(), stop_tx);
                 let _ = app.emit("status", json!({ "state": "running" }));
-                let _ = child.wait().await;
+                tokio::select! {
+                    _ = child.wait() => {}
+                    _ = stop_rx => { let _ = child.kill().await; }
+                }
+                state.running.lock().await.remove(&id);
                 let _ = app.emit("status", json!({ "state": "exited" }));
             }
             Err(e) => {
@@ -248,6 +268,7 @@ fn main() {
         dirs: Dirs::default_root().expect("could not find the home directory"),
         client: http_client().expect("could not create the HTTP client"),
         mods_lock: tokio::sync::Mutex::new(()),
+        running: tokio::sync::Mutex::new(HashMap::new()),
     };
     tauri::Builder::default()
         .manage(state)
@@ -259,6 +280,7 @@ fn main() {
             account,
             login,
             play,
+            stop,
             get_instance,
             update_instance_settings,
             open_folder,

@@ -112,7 +112,15 @@
   .del-btn:hover:not(:disabled) { color:var(--danger); background:transparent; }
   .note { color:var(--dim); }
   .danger { background:var(--danger); box-shadow:0 4px 0 #991b1b; }
-  .primary.danger:hover:not(:disabled) { background:#f87171; }
+  .primary.danger:hover:not(:disabled), .play.danger:hover:not(:disabled) { background:#f87171; }
+  .play.danger:active:not(:disabled) { box-shadow:0 1px 0 #991b1b; }
+  .switch { position:relative; display:inline-block; width:40px; height:22px; flex-shrink:0; cursor:pointer; }
+  .switch input { position:absolute; opacity:0; width:0; height:0; }
+  .slider { position:absolute; inset:0; background:#2a2540; border-radius:999px; transition:background .15s; }
+  .slider::before { content:""; position:absolute; width:16px; height:16px; left:3px; top:3px; background:#fff; border-radius:50%; transition:transform .15s; }
+  .switch input:checked + .slider { background:var(--accent); }
+  .switch input:checked + .slider::before { transform:translateX(18px); }
+  .switch input:focus-visible + .slider { outline:2px solid var(--accent2); outline-offset:2px; }
   /* dark scrollbars */
   ::-webkit-scrollbar { width:10px; height:10px; }
   ::-webkit-scrollbar-track { background:transparent; }
@@ -164,7 +172,7 @@
       <div class="panel">
         <h3>Account</h3>
         <div id="account"></div>
-        <label class="check"><input type="checkbox" id="online"> Play online with this account</label>
+        <label class="check"><span class="switch"><input type="checkbox" id="online"><span class="slider"></span></span> Play online with this account</label>
         <button id="login">Microsoft login</button>
       </div>
       <div class="panel">
@@ -193,6 +201,7 @@
         <div class="cols" id="modsCols">
           <div class="col">
             <h3>Installed</h3>
+            <input id="installedSearch" placeholder="Search installed mods…">
             <div class="list" id="installed"></div>
           </div>
           <div class="col">
@@ -301,10 +310,33 @@ function setStatus(text, isError = false) {
   s.className = isError ? 'error' : '';
 }
 
+// Game state: only one game at a time. activeId is the instance that is starting or running.
+let activeId = null;
+let gameState = 'idle'; // idle | starting | running
+
+function playState(id) {
+  if (activeId === id && gameState === 'running') return { text: 'Stop', danger: true, disabled: false };
+  if (activeId === id && gameState === 'starting') return { text: 'Starting…', danger: false, disabled: true };
+  return { text: 'Play', danger: false, disabled: busy };
+}
+
+function applyPlayState(btn, id) {
+  const st = playState(id);
+  btn.textContent = st.text;
+  btn.disabled = st.disabled;
+  btn.classList.toggle('danger', st.danger);
+}
+
+function updateButtons() {
+  document.querySelectorAll('.play[data-id]').forEach((b) => applyPlayState(b, b.dataset.id));
+  if (current) applyPlayState($('#dPlay'), current.id);
+  document.querySelectorAll('.del, .new-card').forEach((b) => (b.disabled = busy));
+}
+
 function setBusy(value) {
   busy = value;
-  document.querySelectorAll('.play, .del, .new-card').forEach((b) => (b.disabled = busy));
   if (!busy) $('#bar').style.display = 'none';
+  updateButtons();
 }
 
 function coverStyle(id) {
@@ -312,6 +344,12 @@ function coverStyle(id) {
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 60;
   h += 250;
   return `background:linear-gradient(135deg, hsl(${h} 55% 34%), hsl(${h + 35} 60% 16%))`;
+}
+
+function playButton(id) {
+  const btn = el('button', { className: 'play', textContent: 'Play', onclick: (e) => { e.stopPropagation(); toggleGame(id); } });
+  btn.dataset.id = id;
+  return btn;
 }
 
 async function refresh() {
@@ -327,22 +365,41 @@ async function refresh() {
         el('div', { className: 'chips' },
           el('span', { className: 'chip', textContent: i.mc_version }),
           el('span', { className: 'chip', textContent: loader })),
-        el('button', { className: 'play', textContent: 'Play', disabled: busy, onclick: (e) => { e.stopPropagation(); play(i.id); } })),
+        playButton(i.id)),
       el('button', { className: 'del', textContent: '✕', title: 'Delete', disabled: busy, onclick: (e) => { e.stopPropagation(); remove(i); } })));
   }
   grid.append(el('button', { className: 'new-card', disabled: busy, onclick: openNew },
     el('span', { textContent: '+' }), 'New instance'));
+  updateButtons();
+}
+
+function toggleGame(id) {
+  if (activeId === id && gameState === 'running') stopGame(id);
+  else play(id);
+}
+
+async function stopGame(id) {
+  setStatus('Stopping…');
+  try { await invoke('stop', { id }); } catch (e) { setStatus(String(e), true); }
+}
+
+function resetGame() {
+  activeId = null;
+  gameState = 'idle';
+  setBusy(false);
 }
 
 async function play(id) {
   if (busy) return;
+  activeId = id;
+  gameState = 'starting';
   setBusy(true);
   setStatus('Preparing…');
   try {
     await invoke('play', { id, player: $('#player').value.trim() || 'Player', online: $('#online').checked });
   } catch (e) {
     setStatus(String(e), true);
-    setBusy(false);
+    resetGame();
   }
 }
 
@@ -417,9 +474,9 @@ listen('status', (e) => {
   const s = e.payload;
   if ($('#loginDialog').open) $('#loginDialog').close();
   if (s.state === 'installing') setStatus('Checking files…');
-  if (s.state === 'running') { $('#bar').style.display = 'none'; setStatus('Minecraft is running'); }
-  if (s.state === 'exited') { setStatus('Minecraft closed'); setBusy(false); refresh(); }
-  if (s.state === 'error') { setStatus(s.message, true); setBusy(false); }
+  if (s.state === 'running') { gameState = 'running'; $('#bar').style.display = 'none'; setStatus('Minecraft is running'); updateButtons(); }
+  if (s.state === 'exited') { setStatus('Minecraft closed'); resetGame(); refresh(); }
+  if (s.state === 'error') { setStatus(s.message, true); resetGame(); }
 });
 
 // ---------- instance detail ----------
@@ -452,34 +509,51 @@ async function openDetail(id) {
   $('#modsNote').style.display = isFabric ? 'none' : 'block';
   $('#modsCols').style.display = isFabric ? 'grid' : 'none';
   $('#modSearch').value = '';
+  $('#installedSearch').value = '';
   hits = [];
   showSub('mods');
   showTab('detail');
+  updateButtons();
   if (isFabric) {
     await loadInstalled();
     searchMods();
   }
 }
 
+let installedMods = [];
+
 async function loadInstalled() {
-  let mods = [];
-  try { mods = await invoke('list_mods', { id: current.id }); } catch (e) { setStatus(String(e), true); }
-  installedIds = new Set(mods.map((m) => m.project_id).filter(Boolean));
+  try { installedMods = await invoke('list_mods', { id: current.id }); } catch (e) { installedMods = []; setStatus(String(e), true); }
+  installedIds = new Set(installedMods.map((m) => m.project_id).filter(Boolean));
+  renderInstalled();
+  renderResults();
+}
+
+function modName(m) {
+  return m.title || m.filename.replace(/\.jar(\.disabled)?$/, '');
+}
+
+function renderInstalled() {
+  const q = $('#installedSearch').value.trim().toLowerCase();
   const box = $('#installed');
   box.replaceChildren();
-  if (!mods.length) box.append(el('p', { className: 'note', textContent: 'No mods yet.' }));
-  for (const m of mods) {
-    const name = m.title || m.filename.replace(/\.jar(\.disabled)?$/, '');
+  const shown = installedMods.filter((m) => !q || modName(m).toLowerCase().includes(q) || m.filename.toLowerCase().includes(q));
+  if (!installedMods.length) box.append(el('p', { className: 'note', textContent: 'No mods yet.' }));
+  else if (!shown.length) box.append(el('p', { className: 'note', textContent: 'No matches.' }));
+  for (const m of shown) {
+    const name = modName(m);
     box.append(el('div', { className: 'item' + (m.enabled ? '' : ' off') },
       icon(m.icon_url),
       el('div', { className: 'grow' },
         el('div', { className: 't', textContent: name }),
         el('div', { className: 'd', textContent: m.dependency ? 'dependency' : m.filename })),
-      el('input', { type: 'checkbox', checked: m.enabled, title: m.enabled ? 'Disable' : 'Enable', onchange: (e) => toggleMod(m.filename, e.target.checked) }),
+      el('label', { className: 'switch', title: m.enabled ? 'Disable' : 'Enable' },
+        el('input', { type: 'checkbox', checked: m.enabled, onchange: (e) => toggleMod(m.filename, e.target.checked) }),
+        el('span', { className: 'slider' })),
       el('button', { className: 'del-btn', textContent: '✕', title: 'Remove', onclick: () => removeMod(m, name) })));
   }
-  renderResults();
 }
+$('#installedSearch').oninput = renderInstalled;
 
 async function searchMods() {
   try {
@@ -564,7 +638,7 @@ $('#modSearch').oninput = () => {
   searchTimer = setTimeout(searchMods, 350);
 };
 $('#back').onclick = () => { showTab('instances'); refresh(); };
-$('#dPlay').onclick = () => play(current.id);
+$('#dPlay').onclick = () => toggleGame(current.id);
 $('#saveSettings').onclick = async () => {
   try {
     current = await invoke('update_instance_settings', {
