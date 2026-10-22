@@ -1,5 +1,6 @@
 //! Nyx core: launcher logic without any UI dependency.
 
+pub mod auth;
 pub mod download;
 pub mod install;
 pub mod java;

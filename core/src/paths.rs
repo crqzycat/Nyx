@@ -62,3 +62,9 @@ impl Dirs {
         self.runtime_dir().join(major.to_string())
     }
 }
+
+impl Dirs {
+    pub fn account_file(&self) -> PathBuf {
+        self.root.join("account.json")
+    }
+}

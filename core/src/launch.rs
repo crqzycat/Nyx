@@ -203,3 +203,20 @@ pub fn spawn_game(cmd: &LaunchCommand) -> Result<tokio::process::Child> {
         .current_dir(&cmd.cwd)
         .spawn()?)
 }
+
+impl LaunchOptions {
+    /// Options for a logged-in Microsoft account.
+    pub fn online(java: PathBuf, game_dir: PathBuf, account: &crate::auth::Account) -> Self {
+        Self {
+            java,
+            game_dir,
+            player_name: account.name.clone(),
+            uuid: account.uuid.clone(),
+            access_token: account.mc_access_token.clone(),
+            user_type: "msa".to_string(),
+            min_mem_mb: 512,
+            max_mem_mb: 2048,
+            extra_jvm_args: Vec::new(),
+        }
+    }
+}
