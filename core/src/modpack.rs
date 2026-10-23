@@ -1,0 +1,204 @@
+//! Modrinth modpacks (`.mrpack`): creates a new instance with everything the pack contains.
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use serde::Deserialize;
+
+use crate::download::{download_all, download_verified, DownloadTask};
+use crate::instance::{Instance, Loader};
+use crate::modrinth;
+use crate::mods::{self, Kind};
+use crate::paths::Dirs;
+
+/// Downloads in a pack may only come from these hosts (Modrinth's modpack rules).
+const ALLOWED_HOSTS: [&str; 4] = [
+    "https://cdn.modrinth.com/",
+    "https://github.com/",
+    "https://raw.githubusercontent.com/",
+    "https://gitlab.com/",
+];
+
+#[derive(Deserialize)]
+struct Index {
+    name: String,
+    files: Vec<PackFile>,
+    dependencies: HashMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct PackFile {
+    path: String,
+    hashes: PackHashes,
+    #[serde(default)]
+    env: Option<PackEnv>,
+    downloads: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct PackHashes {
+    sha1: String,
+}
+
+#[derive(Deserialize)]
+struct PackEnv {
+    #[serde(default)]
+    client: String,
+}
+
+fn read_index(path: &Path) -> Result<Index> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(path)?)?;
+    let mut file = zip
+        .by_name("modrinth.index.json")
+        .context("not a Modrinth modpack (modrinth.index.json is missing)")?;
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(serde_json::from_str(&text)?)
+}
+
+/// Pack paths must stay inside the game folder.
+fn safe_rel(path: &str) -> Result<PathBuf> {
+    let p = Path::new(path);
+    if p.as_os_str().is_empty() || !p.components().all(|c| matches!(c, Component::Normal(_))) {
+        bail!("unsafe path in modpack: {path}");
+    }
+    Ok(p.to_path_buf())
+}
+
+/// Copies `overrides/` and then `client-overrides/` into the game folder.
+fn extract_overrides(pack: &Path, dest: &Path) -> Result<()> {
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(pack)?)?;
+    for prefix in ["overrides", "client-overrides"] {
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i)?;
+            if entry.is_dir() {
+                continue;
+            }
+            let Some(name) = entry.enclosed_name() else {
+                continue;
+            };
+            let Ok(rel) = name.strip_prefix(prefix) else {
+                continue;
+            };
+            let out = dest.join(rel);
+            if let Some(parent) = out.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            let mut file = std::fs::File::create(&out)?;
+            std::io::copy(&mut entry, &mut file)?;
+        }
+    }
+    Ok(())
+}
+
+async fn fill_instance(
+    client: &reqwest::Client,
+    dirs: &Dirs,
+    instance: &Instance,
+    pack: &Path,
+    index: &Index,
+    on_progress: impl FnMut(usize, usize),
+) -> Result<()> {
+    let game_dir = instance.game_dir(dirs);
+    let mut tasks = Vec::new();
+    for f in &index.files {
+        if f.env.as_ref().is_some_and(|e| e.client == "unsupported") {
+            continue;
+        }
+        let rel = safe_rel(&f.path)?;
+        let url = f
+            .downloads
+            .iter()
+            .find(|u| ALLOWED_HOSTS.iter().any(|h| u.starts_with(h)))
+            .with_context(|| format!("no allowed download source for {}", f.path))?;
+        tasks.push(DownloadTask {
+            url: url.clone(),
+            dest: game_dir.join(rel),
+            sha1: Some(f.hashes.sha1.clone()),
+        });
+    }
+    download_all(client, tasks, 8, on_progress).await?;
+
+    let pack = pack.to_path_buf();
+    tokio::task::spawn_blocking(move || extract_overrides(&pack, &game_dir)).await??;
+    Ok(())
+}
+
+/// Creates an instance from a `.mrpack` file. Supports Vanilla and Fabric packs.
+/// If anything fails the half-finished instance is deleted again.
+pub async fn import_mrpack(
+    client: &reqwest::Client,
+    dirs: &Dirs,
+    pack: &Path,
+    on_progress: impl FnMut(usize, usize),
+) -> Result<Instance> {
+    let index = {
+        let pack = pack.to_path_buf();
+        tokio::task::spawn_blocking(move || read_index(&pack)).await??
+    };
+    let mc = index
+        .dependencies
+        .get("minecraft")
+        .context("the pack does not name a Minecraft version")?
+        .clone();
+    let (loader, loader_version) = if let Some(v) = index.dependencies.get("fabric-loader") {
+        (Loader::Fabric, Some(v.clone()))
+    } else if ["forge", "neoforge", "quilt-loader"]
+        .iter()
+        .any(|k| index.dependencies.contains_key(*k))
+    {
+        bail!("this pack needs Forge, NeoForge or Quilt, which Nyx does not support yet");
+    } else {
+        (Loader::Vanilla, None)
+    };
+
+    let name: String = index.name.chars().take(40).collect();
+    let mut instance = Instance::create(dirs, &name, &mc, loader).await?;
+    instance.loader_version = loader_version;
+    instance.save(dirs).await?;
+
+    if let Err(e) = fill_instance(client, dirs, &instance, pack, &index, on_progress).await {
+        let _ = Instance::delete(dirs, &instance.id).await;
+        return Err(e);
+    }
+    // Names and icons for the mods list; not essential, so errors are ignored (for example offline)
+    let _ = mods::identify_installed(client, dirs, &instance, Kind::Mod, None).await;
+    Ok(instance)
+}
+
+/// Downloads the newest Fabric version of a Modrinth modpack and imports it.
+pub async fn install_modpack(
+    client: &reqwest::Client,
+    dirs: &Dirs,
+    project_id: &str,
+    on_progress: impl FnMut(usize, usize),
+) -> Result<Instance> {
+    let versions = modrinth::project_versions(client, project_id, None, Some(&["fabric"])).await?;
+    let version = modrinth::pick_version(&versions).context("this modpack has no Fabric version")?;
+    let file = version
+        .files
+        .iter()
+        .find(|f| f.primary)
+        .or(version.files.first())
+        .context("this modpack version has no file")?;
+    if !file.filename.ends_with(".mrpack") {
+        bail!("unexpected file type: {}", file.filename);
+    }
+    mods::safe_name(&file.filename)?;
+
+    let dest = dirs.root.join("downloads").join(&file.filename);
+    download_verified(
+        client,
+        &DownloadTask {
+            url: file.url.clone(),
+            dest: dest.clone(),
+            sha1: file.hashes.sha1.clone(),
+        },
+    )
+    .await?;
+    let result = import_mrpack(client, dirs, &dest, on_progress).await;
+    let _ = tokio::fs::remove_file(&dest).await;
+    result
+}

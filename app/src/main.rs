@@ -5,8 +5,9 @@ use nyx_core::{
     fabric, http_client,
     instance::{launch_instance, Auth, Instance, Loader},
     manifest::fetch_manifest,
+    modpack,
     modrinth::{self, SearchHit},
-    mods::{self, InstalledMod, ModEntry},
+    mods::{self, InstalledMod, Kind, ModEntry, UpdateInfo, VersionInfo},
     paths::Dirs,
 };
 use serde_json::json;
@@ -130,33 +131,55 @@ async fn open_folder(state: State<'_, AppState>, id: String) -> Result<(), Strin
 async fn search_mods(
     state: State<'_, AppState>,
     id: String,
+    kind: Kind,
     query: String,
     offset: u32,
 ) -> Result<Vec<SearchHit>, String> {
     let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
-    if instance.loader != Loader::Fabric {
+    if kind == Kind::Mod && instance.loader != Loader::Fabric {
         return Err("Mods need a Fabric instance".into());
     }
-    modrinth::search(&state.client, &query, &instance.mc_version, "fabric", offset)
-        .await
-        .map_err(err)
+    let loader = kind.loaders().and_then(|l| l.first().copied());
+    modrinth::search(
+        &state.client,
+        &query,
+        kind.project_type(),
+        Some(&instance.mc_version),
+        loader,
+        offset,
+    )
+    .await
+    .map_err(err)
 }
 
 #[tauri::command]
-async fn list_mods(state: State<'_, AppState>, id: String) -> Result<Vec<ModEntry>, String> {
+async fn list_mods(
+    state: State<'_, AppState>,
+    id: String,
+    kind: Kind,
+    world: Option<String>,
+) -> Result<Vec<ModEntry>, String> {
     let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
-    mods::list_mods(&state.dirs, &instance).await.map_err(err)
+    mods::list(&state.dirs, &instance, kind, world.as_deref()).await.map_err(err)
+}
+
+#[tauri::command]
+async fn list_worlds(state: State<'_, AppState>, id: String) -> Result<Vec<String>, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    mods::list_worlds(&state.dirs, &instance).await.map_err(err)
 }
 
 #[tauri::command]
 async fn install_mod(
     state: State<'_, AppState>,
     id: String,
+    kind: Kind,
+    world: Option<String>,
     project_id: String,
 ) -> Result<Vec<InstalledMod>, String> {
     let _guard = state.mods_lock.lock().await;
     let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
-    mods::install_mod(&state.client, &state.dirs, &instance, &project_id)
+    mods::install(&state.client, &state.dirs, &instance, kind, world.as_deref(), &project_id)
         .await
         .map_err(err)
 }
@@ -165,19 +188,117 @@ async fn install_mod(
 async fn toggle_mod(
     state: State<'_, AppState>,
     id: String,
+    kind: Kind,
+    world: Option<String>,
     filename: String,
     enabled: bool,
 ) -> Result<(), String> {
     let _guard = state.mods_lock.lock().await;
     let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
-    mods::set_enabled(&state.dirs, &instance, &filename, enabled).await.map_err(err)
+    mods::set_enabled(&state.dirs, &instance, kind, world.as_deref(), &filename, enabled)
+        .await
+        .map_err(err)
 }
 
 #[tauri::command]
-async fn remove_mod(state: State<'_, AppState>, id: String, filename: String) -> Result<(), String> {
+async fn remove_mod(
+    state: State<'_, AppState>,
+    id: String,
+    kind: Kind,
+    world: Option<String>,
+    filename: String,
+) -> Result<(), String> {
     let _guard = state.mods_lock.lock().await;
     let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
-    mods::remove_mod(&state.dirs, &instance, &filename).await.map_err(err)
+    mods::remove(&state.dirs, &instance, kind, world.as_deref(), &filename)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn check_updates(
+    state: State<'_, AppState>,
+    id: String,
+    kind: Kind,
+    world: Option<String>,
+) -> Result<Vec<UpdateInfo>, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    mods::check_updates(&state.client, &state.dirs, &instance, kind, world.as_deref())
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn list_versions(
+    state: State<'_, AppState>,
+    id: String,
+    kind: Kind,
+    project_id: String,
+) -> Result<Vec<VersionInfo>, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    mods::list_versions(&state.client, &instance, kind, &project_id).await.map_err(err)
+}
+
+#[tauri::command]
+async fn set_version(
+    state: State<'_, AppState>,
+    id: String,
+    kind: Kind,
+    world: Option<String>,
+    filename: String,
+    version_id: String,
+) -> Result<InstalledMod, String> {
+    let _guard = state.mods_lock.lock().await;
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    mods::set_version(
+        &state.client,
+        &state.dirs,
+        &instance,
+        kind,
+        world.as_deref(),
+        &filename,
+        &version_id,
+    )
+    .await
+    .map_err(err)
+}
+
+#[tauri::command]
+async fn search_modpacks(
+    state: State<'_, AppState>,
+    query: String,
+    offset: u32,
+) -> Result<Vec<SearchHit>, String> {
+    modrinth::search(&state.client, &query, "modpack", None, Some("fabric"), offset)
+        .await
+        .map_err(err)
+}
+
+/// Creates an instance from a `.mrpack` file. Progress comes as `import-progress` events.
+#[tauri::command]
+async fn import_modpack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<Instance, String> {
+    modpack::import_mrpack(&state.client, &state.dirs, std::path::Path::new(&path), move |done, total| {
+        let _ = app.emit("import-progress", json!({ "done": done, "total": total }));
+    })
+    .await
+    .map_err(err)
+}
+
+#[tauri::command]
+async fn install_modpack(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<Instance, String> {
+    modpack::install_modpack(&state.client, &state.dirs, &project_id, move |done, total| {
+        let _ = app.emit("import-progress", json!({ "done": done, "total": total }));
+    })
+    .await
+    .map_err(err)
 }
 
 /// Name of the saved Microsoft account, if there is one.
@@ -312,6 +433,7 @@ fn main() {
         install_lock: tokio::sync::Mutex::new(()),
     };
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(state)
         .invoke_handler(tauri::generate_handler![
             list_instances,
@@ -329,7 +451,14 @@ fn main() {
             list_mods,
             install_mod,
             toggle_mod,
-            remove_mod
+            remove_mod,
+            check_updates,
+            list_versions,
+            set_version,
+            list_worlds,
+            search_modpacks,
+            import_modpack,
+            install_modpack
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nyx");

@@ -121,6 +121,16 @@
   .switch input:checked + .slider { background:var(--accent); }
   .switch input:checked + .slider::before { transform:translateX(18px); }
   .switch input:focus-visible + .slider { outline:2px solid var(--accent2); outline-offset:2px; }
+  .tab-head { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:20px; }
+  .tab-head h2 { margin:0; }
+  .actions { display:flex; gap:10px; }
+  .colhead { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; }
+  .colhead h3 { margin:0; }
+  .worldbar { display:none; margin-bottom:14px; max-width:320px; }
+  .subtabs { flex-wrap:wrap; }
+  dialog.wide { width:560px; max-width:92vw; }
+  dialog .list { max-height:50vh; }
+
   /* dark scrollbars */
   ::-webkit-scrollbar { width:10px; height:10px; }
   ::-webkit-scrollbar-track { background:transparent; }
@@ -163,7 +173,13 @@
 
   <main>
     <section class="tab active" id="tab-instances">
-      <h2>Instances</h2>
+      <div class="tab-head">
+        <h2>Instances</h2>
+        <div class="actions">
+          <button id="importPack">Import .mrpack</button>
+          <button id="browsePacks">Browse modpacks</button>
+        </div>
+      </div>
       <div id="grid"></div>
     </section>
 
@@ -193,14 +209,23 @@
         <button class="play" id="dPlay">Play</button>
       </div>
       <div class="subtabs">
-        <button class="sub active" data-sub="mods">Mods</button>
+        <button class="sub active" data-sub="mod">Mods</button>
+        <button class="sub" data-sub="resourcepack">Resource Packs</button>
+        <button class="sub" data-sub="shader">Shaders</button>
+        <button class="sub" data-sub="datapack">Datapacks</button>
         <button class="sub" data-sub="isettings">Settings</button>
       </div>
       <div class="subpane active" id="sub-mods">
         <p class="note" id="modsNote">Mods need a Fabric instance. Create a new instance with the Fabric loader.</p>
+        <div class="worldbar" id="worldBar">
+          <label>World <select id="worldSelect"></select></label>
+        </div>
         <div class="cols" id="modsCols">
           <div class="col">
-            <h3>Installed</h3>
+            <div class="colhead">
+              <h3>Installed</h3>
+              <button class="primary small" id="updateAll" style="display:none">Update all</button>
+            </div>
             <input id="installedSearch" placeholder="Search installed mods…">
             <div class="list" id="installed"></div>
           </div>
@@ -243,6 +268,23 @@
       <button class="primary" id="newCreate">Create</button>
     </div>
   </form>
+</dialog>
+
+<dialog id="versionDialog" class="wide">
+  <div class="dbody">
+    <h3 id="versionTitle"></h3>
+    <div class="list" id="versionList"></div>
+    <div class="row"><button id="versionClose">Close</button></div>
+  </div>
+</dialog>
+
+<dialog id="packDialog" class="wide">
+  <div class="dbody">
+    <h3>Modrinth modpacks</h3>
+    <input id="packSearch" placeholder="Search modpacks…">
+    <div class="list" id="packResults"></div>
+    <div class="row"><button id="packClose">Close</button></div>
+  </div>
 </dialog>
 
 <dialog id="confirmDialog">
@@ -480,26 +522,38 @@ listen('status', (e) => {
 });
 
 // ---------- instance detail ----------
+const KINDS = { mod: 'mods', resourcepack: 'resource packs', shader: 'shaders', datapack: 'datapacks' };
 let current = null;
+let kind = 'mod';
+let world = null;
 let hits = [];
+let installedMods = [];
 let installedIds = new Set();
+let updates = {}; // file name -> update info from Modrinth
 let searchTimer = null;
 
-function showSub(name) {
-  document.querySelectorAll('.sub').forEach((b) => b.classList.toggle('active', b.dataset.sub === name));
-  document.querySelectorAll('.subpane').forEach((p) => p.classList.toggle('active', p.id === 'sub-' + name));
-}
-document.querySelectorAll('.sub').forEach((b) => (b.onclick = () => showSub(b.dataset.sub)));
+const ctx = () => ({ id: current.id, kind, world: kind === 'datapack' ? world : null });
+const snap = () => ({ id: current.id, kind, world });
+const stale = (x) => !current || x.id !== current.id || x.kind !== kind || (kind === 'datapack' && x.world !== world);
 
 function icon(url) {
   return url ? el('img', { className: 'icon', src: url, loading: 'lazy' }) : el('div', { className: 'icon' });
 }
 
+function showSub(name) {
+  document.querySelectorAll('.sub').forEach((b) => b.classList.toggle('active', b.dataset.sub === name));
+  const settings = name === 'isettings';
+  $('#sub-mods').classList.toggle('active', !settings);
+  $('#sub-isettings').classList.toggle('active', settings);
+  if (!settings) { kind = name; loadKind(); }
+}
+document.querySelectorAll('.sub').forEach((b) => (b.onclick = () => showSub(b.dataset.sub)));
+
 async function openDetail(id) {
   try { current = await invoke('get_instance', { id }); } catch (e) { setStatus(String(e), true); return; }
+  names[current.id] = current.name;
   const isFabric = current.loader === 'fabric';
   const loader = isFabric ? 'Fabric' + (current.loader_version ? ' ' + current.loader_version : '') : 'Vanilla';
-  names[current.id] = current.name;
   $('#dName').textContent = current.name;
   $('#dChips').replaceChildren(
     el('span', { className: 'chip', textContent: current.mc_version }),
@@ -507,76 +561,206 @@ async function openDetail(id) {
   $('#minMem').value = current.min_mem_mb;
   $('#maxMem').value = current.max_mem_mb;
   $('#jvmArgs').value = current.extra_jvm_args.join(' ');
-  $('#modsNote').style.display = isFabric ? 'none' : 'block';
-  $('#modsCols').style.display = isFabric ? 'grid' : 'none';
-  $('#modSearch').value = '';
-  $('#installedSearch').value = '';
-  hits = [];
-  showSub('mods');
+  world = null;
   showTab('detail');
   updateButtons();
-  if (isFabric) {
-    await loadInstalled();
-    searchMods();
-  }
+  showSub('mod');
 }
 
-let installedMods = [];
+async function loadKind() {
+  hits = [];
+  installedMods = [];
+  installedIds = new Set();
+  updates = {};
+  $('#modSearch').value = '';
+  $('#installedSearch').value = '';
+  renderInstalled();
+  renderResults();
+
+  const label = KINDS[kind];
+  $('#modSearch').placeholder = `Search ${label} on Modrinth…`;
+  $('#installedSearch').placeholder = `Search installed ${label}…`;
+  $('#worldBar').style.display = kind === 'datapack' ? 'block' : 'none';
+
+  let note = '';
+  if (kind === 'mod' && current.loader !== 'fabric') note = 'Mods need a Fabric instance. Create a new instance with the Fabric loader.';
+  if (!note && kind === 'datapack' && !(await loadWorlds())) note = 'No worlds yet. Start the game once and create a world, then add datapacks here.';
+  $('#modsNote').textContent = note;
+  $('#modsNote').style.display = note ? 'block' : 'none';
+  $('#modsCols').style.display = note ? 'none' : 'grid';
+  if (note) return;
+
+  await loadInstalled();
+  searchContent();
+  checkUpdates();
+}
+
+async function loadWorlds() {
+  let list = [];
+  try { list = await invoke('list_worlds', { id: current.id }); } catch (e) { setStatus(String(e), true); }
+  $('#worldSelect').replaceChildren(...list.map((w) => el('option', { value: w, textContent: w })));
+  if (!list.length) { world = null; return false; }
+  if (!list.includes(world)) world = list[0];
+  $('#worldSelect').value = world;
+  return true;
+}
+$('#worldSelect').onchange = () => {
+  world = $('#worldSelect').value;
+  updates = {};
+  loadInstalled().then(checkUpdates);
+};
 
 async function loadInstalled() {
-  try { installedMods = await invoke('list_mods', { id: current.id }); } catch (e) { installedMods = []; setStatus(String(e), true); }
-  installedIds = new Set(installedMods.map((m) => m.project_id).filter(Boolean));
+  const s = snap();
+  let list = [];
+  try { list = await invoke('list_mods', ctx()); } catch (e) { setStatus(String(e), true); }
+  if (stale(s)) return;
+  installedMods = list;
+  installedIds = new Set(list.map((m) => m.project_id).filter(Boolean));
   renderInstalled();
   renderResults();
 }
 
-function modName(m) {
-  return m.title || m.filename.replace(/\.jar(\.disabled)?$/, '');
+// Asks Modrinth (by file hash) which files have a newer version. Failing quietly is fine, e.g. when offline.
+async function checkUpdates() {
+  const s = snap();
+  let list = [];
+  try { list = await invoke('check_updates', ctx()); } catch (e) { return; }
+  if (stale(s)) return;
+  updates = {};
+  for (const u of list) updates[u.filename] = u;
+  renderInstalled();
 }
+
+function modName(m) {
+  return m.title || m.filename.replace(/\.(jar|zip)(\.disabled)?$/, '');
+}
+
+const hasUpdate = (m) => updates[m.filename] && !updates[m.filename].up_to_date;
 
 function renderInstalled() {
   const q = $('#installedSearch').value.trim().toLowerCase();
   const box = $('#installed');
   box.replaceChildren();
   const shown = installedMods.filter((m) => !q || modName(m).toLowerCase().includes(q) || m.filename.toLowerCase().includes(q));
-  if (!installedMods.length) box.append(el('p', { className: 'note', textContent: 'No mods yet.' }));
+  if (!installedMods.length) box.append(el('p', { className: 'note', textContent: 'Nothing installed yet.' }));
   else if (!shown.length) box.append(el('p', { className: 'note', textContent: 'No matches.' }));
   for (const m of shown) {
     const name = modName(m);
+    const info = updates[m.filename];
+    const actions = [];
+    if (hasUpdate(m)) actions.push(el('button', { className: 'primary small', textContent: 'Update', title: 'Update to ' + info.version_number, onclick: () => updateOne(m, info) }));
+    if (m.project_id || info) actions.push(el('button', { className: 'del-btn', textContent: '⋯', title: 'Choose version', onclick: () => openVersions(m) }));
     box.append(el('div', { className: 'item' + (m.enabled ? '' : ' off') },
       icon(m.icon_url),
       el('div', { className: 'grow' },
         el('div', { className: 't', textContent: name }),
         el('div', { className: 'd', textContent: m.dependency ? 'dependency' : m.filename })),
+      ...actions,
       el('label', { className: 'switch', title: m.enabled ? 'Disable' : 'Enable' },
         el('input', { type: 'checkbox', checked: m.enabled, onchange: (e) => toggleMod(m.filename, e.target.checked) }),
         el('span', { className: 'slider' })),
       el('button', { className: 'del-btn', textContent: '✕', title: 'Remove', onclick: () => removeMod(m, name) })));
   }
+  const n = installedMods.filter(hasUpdate).length;
+  $('#updateAll').style.display = n ? 'inline-block' : 'none';
+  $('#updateAll').textContent = `Update all (${n})`;
 }
 $('#installedSearch').oninput = renderInstalled;
 
-async function searchMods() {
+async function setVersion(m, versionId, base = ctx()) {
   try {
-    hits = await invoke('search_mods', { id: current.id, query: $('#modSearch').value.trim(), offset: 0 });
+    await invoke('set_version', { ...base, filename: m.filename, versionId });
+    return true;
   } catch (e) {
-    hits = [];
-    setStatus(String(e), true);
+    setStatus(`${modName(m)}: ${e}`, true);
+    return false;
   }
+}
+
+async function updateOne(m, info) {
+  setStatus(`Updating ${modName(m)}…`);
+  if (await setVersion(m, info.version_id)) setStatus(`Updated ${modName(m)} to ${info.version_number}`);
+  await loadInstalled();
+  checkUpdates();
+}
+
+$('#updateAll').onclick = async () => {
+  const base = ctx();
+  const todo = installedMods.filter(hasUpdate).map((m) => ({ m, info: updates[m.filename] }));
+  $('#updateAll').disabled = true;
+  let done = 0;
+  for (const { m, info } of todo) {
+    setStatus(`Updating ${done + 1}/${todo.length}: ${modName(m)}`);
+    if (await setVersion(m, info.version_id, base)) done++;
+  }
+  setStatus(`Updated ${done} of ${todo.length}`);
+  $('#updateAll').disabled = false;
+  await loadInstalled();
+  checkUpdates();
+};
+
+async function openVersions(m) {
+  const info = updates[m.filename];
+  const projectId = m.project_id || (info && info.project_id);
+  if (!projectId) return;
+  const base = ctx();
+  $('#versionTitle').textContent = `${modName(m)} – versions`;
+  const box = $('#versionList');
+  box.replaceChildren(el('p', { className: 'note', textContent: 'Loading…' }));
+  $('#versionDialog').showModal();
+  let versions = [];
+  try {
+    versions = await invoke('list_versions', { id: base.id, kind: base.kind, projectId });
+  } catch (e) {
+    box.replaceChildren(el('p', { className: 'note', textContent: String(e) }));
+    return;
+  }
+  if (!versions.length) { box.replaceChildren(el('p', { className: 'note', textContent: 'No compatible versions.' })); return; }
+  const currentId = m.version_id || (info && info.up_to_date ? info.version_id : null);
+  box.replaceChildren(...versions.map((v) => {
+    const isCurrent = v.id === currentId;
+    return el('div', { className: 'item' },
+      el('div', { className: 'grow' },
+        el('div', { className: 't', textContent: v.version_number }),
+        el('div', { className: 'd', textContent: `${v.version_type} · ${v.date_published.slice(0, 10)}` })),
+      el('button', {
+        className: 'primary small', textContent: isCurrent ? 'Current' : 'Install', disabled: isCurrent,
+        onclick: async () => {
+          $('#versionDialog').close();
+          setStatus(`Installing ${modName(m)} ${v.version_number}…`);
+          if (await setVersion(m, v.id, base)) setStatus(`${modName(m)} is now ${v.version_number}`);
+          if (!stale(base)) { await loadInstalled(); checkUpdates(); }
+        },
+      }));
+  }));
+}
+$('#versionClose').onclick = () => $('#versionDialog').close();
+
+async function searchContent() {
+  const s = snap();
+  let list = [];
+  try {
+    list = await invoke('search_mods', { id: current.id, kind, query: $('#modSearch').value.trim(), offset: 0 });
+  } catch (e) { setStatus(String(e), true); }
+  if (stale(s)) return;
+  hits = list;
   renderResults();
 }
 
-// Installs run one after another. Keys look like "<instance id>:<project id>".
+// Installs run one after another. Keys look like "<instance>:<kind>:<world>:<project>".
 const installQueue = [];
 const queuedKeys = new Set(); // waiting or running
 let runningKey = null;
 let installing = false;
 
+const hitKey = (h) => `${current.id}:${kind}:${kind === 'datapack' ? world : ''}:${h.project_id}`;
+
 function renderResults() {
   const box = $('#results');
   box.replaceChildren();
   for (const h of hits) {
-    const key = current.id + ':' + h.project_id;
+    const key = hitKey(h);
     let label = 'Install';
     if (installedIds.has(h.project_id)) label = 'Installed';
     else if (key === runningKey) label = 'Installing…';
@@ -593,10 +777,10 @@ function renderResults() {
 }
 
 function installMod(hit) {
-  const key = current.id + ':' + hit.project_id;
+  const key = hitKey(hit);
   if (queuedKeys.has(key)) return;
   queuedKeys.add(key);
-  installQueue.push({ key, id: current.id, hit });
+  installQueue.push({ key, ...ctx(), hit });
   renderResults();
   processQueue();
 }
@@ -609,34 +793,42 @@ async function processQueue() {
     runningKey = item.key;
     const waiting = installQueue.length ? ` (${installQueue.length} more queued)` : '';
     setStatus(`Installing ${item.hit.title}…${waiting}`);
-    if (current && current.id === item.id) renderResults();
+    if (current && !stale(item)) renderResults();
     try {
-      const added = await invoke('install_mod', { id: item.id, projectId: item.hit.project_id });
+      const added = await invoke('install_mod', { id: item.id, kind: item.kind, world: item.world, projectId: item.hit.project_id });
       setStatus(added.length ? 'Installed ' + added.map((m) => m.title).join(', ') : 'Already installed');
     } catch (e) {
       setStatus(`${item.hit.title}: ${e}`, true);
     }
     runningKey = null;
     queuedKeys.delete(item.key);
-    if (current && current.id === item.id) await loadInstalled();
+    if (current && !stale(item)) await loadInstalled();
   }
   installing = false;
 }
 
 async function toggleMod(filename, enabled) {
-  try { await invoke('toggle_mod', { id: current.id, filename, enabled }); } catch (e) { setStatus(String(e), true); }
+  const info = updates[filename];
+  if (info) {
+    // the file name changes (.disabled), keep its update info
+    const base = filename.replace(/\.disabled$/, '');
+    delete updates[filename];
+    updates[enabled ? base : base + '.disabled'] = info;
+  }
+  try { await invoke('toggle_mod', { ...ctx(), filename, enabled }); } catch (e) { setStatus(String(e), true); }
   loadInstalled();
 }
 
 async function removeMod(m, name) {
-  if (!(await confirmDialog(`Remove "${name}"?`, 'The mod file will be deleted from this instance.', 'Remove'))) return;
-  try { await invoke('remove_mod', { id: current.id, filename: m.filename }); } catch (e) { setStatus(String(e), true); }
+  if (!(await confirmDialog(`Remove "${name}"?`, 'The file will be deleted from this instance.', 'Remove'))) return;
+  try { await invoke('remove_mod', { ...ctx(), filename: m.filename }); } catch (e) { setStatus(String(e), true); }
+  delete updates[m.filename];
   loadInstalled();
 }
 
 $('#modSearch').oninput = () => {
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(searchMods, 350);
+  searchTimer = setTimeout(searchContent, 350);
 };
 $('#back').onclick = () => { showTab('instances'); refresh(); };
 $('#dPlay').onclick = () => toggleGame(current.id);
@@ -652,6 +844,76 @@ $('#saveSettings').onclick = async () => {
   } catch (e) { setStatus(String(e), true); }
 };
 $('#openFolder').onclick = () => invoke('open_folder', { id: current.id }).catch((e) => setStatus(String(e), true));
+
+// ---------- modpacks ----------
+let importing = false;
+
+function setImporting(value) {
+  importing = value;
+  $('#importPack').disabled = value;
+  $('#browsePacks').disabled = value;
+}
+
+async function runImport(label, fn) {
+  if (importing) return;
+  setImporting(true);
+  setStatus(label);
+  try {
+    const inst = await fn();
+    setStatus(`Created "${inst.name}"`);
+  } catch (e) {
+    setStatus(String(e), true);
+  }
+  if (!anyStarting()) $('#bar').style.display = 'none';
+  setImporting(false);
+  refresh();
+}
+
+$('#importPack').onclick = async () => {
+  let path = null;
+  try {
+    path = await window.__TAURI__.dialog.open({ multiple: false, filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }] });
+  } catch (e) { setStatus(String(e), true); return; }
+  if (path) runImport('Importing modpack…', () => invoke('import_modpack', { path }));
+};
+
+let packTimer = null;
+async function searchPacks() {
+  const box = $('#packResults');
+  let list = [];
+  try {
+    list = await invoke('search_modpacks', { query: $('#packSearch').value.trim(), offset: 0 });
+  } catch (e) {
+    box.replaceChildren(el('p', { className: 'note', textContent: String(e) }));
+    return;
+  }
+  if (!list.length) { box.replaceChildren(el('p', { className: 'note', textContent: 'No modpacks found.' })); return; }
+  box.replaceChildren(...list.map((h) => el('div', { className: 'item' },
+    icon(h.icon_url),
+    el('div', { className: 'grow' },
+      el('div', { className: 't', textContent: h.title }),
+      el('div', { className: 'd', textContent: h.description })),
+    el('button', {
+      className: 'primary small', textContent: 'Install',
+      onclick: () => {
+        $('#packDialog').close();
+        runImport(`Downloading ${h.title}…`, () => invoke('install_modpack', { projectId: h.project_id }));
+      },
+    }))));
+}
+$('#browsePacks').onclick = () => { $('#packDialog').showModal(); searchPacks(); };
+$('#packClose').onclick = () => $('#packDialog').close();
+$('#packSearch').oninput = () => {
+  clearTimeout(packTimer);
+  packTimer = setTimeout(searchPacks, 350);
+};
+
+listen('import-progress', (e) => {
+  const { done, total } = e.payload;
+  $('#bar').style.display = 'block';
+  $('#bar div').style.width = (total ? (done / total) * 100 : 0) + '%';
+  setStatus(`Downloading modpack files ${done} / ${total}`);
+});
 
 refresh();
 showAccount();

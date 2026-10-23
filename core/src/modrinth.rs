@@ -1,5 +1,7 @@
 //! Thin client for the Modrinth API (v2). No API key needed, but a descriptive User-Agent is (see `http_client`).
 
+use std::collections::HashMap;
+
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -30,25 +32,28 @@ struct SearchResponse {
     hits: Vec<SearchHit>,
 }
 
-/// Searches mods that support the given Minecraft version and loader (e.g. `"fabric"`).
+/// Searches projects of one type (`mod`, `resourcepack`, `shader`, `datapack`, `modpack`).
+/// `mc_version` and `loader` narrow the results when given.
 pub async fn search(
     client: &reqwest::Client,
     query: &str,
-    mc_version: &str,
-    loader: &str,
+    project_type: &str,
+    mc_version: Option<&str>,
+    loader: Option<&str>,
     offset: u32,
 ) -> Result<Vec<SearchHit>> {
-    let facets = json!([
-        ["project_type:mod"],
-        [format!("versions:{mc_version}")],
-        [format!("categories:{loader}")]
-    ])
-    .to_string();
+    let mut facets = vec![json!([format!("project_type:{project_type}")])];
+    if let Some(v) = mc_version {
+        facets.push(json!([format!("versions:{v}")]));
+    }
+    if let Some(l) = loader {
+        facets.push(json!([format!("categories:{l}")]));
+    }
     let resp: SearchResponse = client
         .get(format!("{API}/search"))
         .query(&[
             ("query", query.to_string()),
-            ("facets", facets),
+            ("facets", serde_json::Value::Array(facets).to_string()),
             ("limit", "20".to_string()),
             ("offset", offset.to_string()),
         ])
@@ -78,6 +83,26 @@ pub async fn project(client: &reqwest::Client, id: &str) -> Result<Project> {
         .await?)
 }
 
+/// Several projects at once (in chunks, the ids go into the URL).
+pub async fn projects(client: &reqwest::Client, ids: &[String]) -> Result<Vec<Project>> {
+    let mut out = Vec::new();
+    for chunk in ids.chunks(50) {
+        for id in chunk {
+            check_id(id)?;
+        }
+        let mut part: Vec<Project> = client
+            .get(format!("{API}/projects"))
+            .query(&[("ids", json!(chunk).to_string())])
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        out.append(&mut part);
+    }
+    Ok(out)
+}
+
 #[derive(Deserialize, Debug, Clone)]
 pub struct Version {
     pub id: String,
@@ -85,6 +110,8 @@ pub struct Version {
     pub version_number: String,
     /// `release`, `beta` or `alpha`
     pub version_type: String,
+    #[serde(default)]
+    pub date_published: String,
     pub files: Vec<VersionFile>,
     #[serde(default)]
     pub dependencies: Vec<Dependency>,
@@ -111,20 +138,24 @@ pub struct Dependency {
     pub dependency_type: String,
 }
 
-/// Versions of a project for one Minecraft version and loader, newest first.
+/// Versions of a project, newest first, optionally for one Minecraft version and certain loaders.
 pub async fn project_versions(
     client: &reqwest::Client,
     project_id: &str,
-    mc_version: &str,
-    loader: &str,
+    mc_version: Option<&str>,
+    loaders: Option<&[&str]>,
 ) -> Result<Vec<Version>> {
     check_id(project_id)?;
+    let mut query: Vec<(&str, String)> = Vec::new();
+    if let Some(l) = loaders {
+        query.push(("loaders", json!(l).to_string()));
+    }
+    if let Some(v) = mc_version {
+        query.push(("game_versions", json!([v]).to_string()));
+    }
     Ok(client
         .get(format!("{API}/project/{project_id}/version"))
-        .query(&[
-            ("loaders", json!([loader]).to_string()),
-            ("game_versions", json!([mc_version]).to_string()),
-        ])
+        .query(&query)
         .send()
         .await?
         .error_for_status()?
@@ -136,6 +167,48 @@ pub async fn version(client: &reqwest::Client, id: &str) -> Result<Version> {
     check_id(id)?;
     Ok(client
         .get(format!("{API}/version/{id}"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
+}
+
+/// Finds the Modrinth version for each file hash (SHA1). Unknown files are missing from the result.
+pub async fn versions_by_hash(
+    client: &reqwest::Client,
+    hashes: &[String],
+) -> Result<HashMap<String, Version>> {
+    if hashes.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(client
+        .post(format!("{API}/version_files"))
+        .json(&json!({ "hashes": hashes, "algorithm": "sha1" }))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
+}
+
+/// For each file hash the newest compatible version of the same project.
+pub async fn latest_by_hash(
+    client: &reqwest::Client,
+    hashes: &[String],
+    loaders: Option<&[&str]>,
+    mc_version: &str,
+) -> Result<HashMap<String, Version>> {
+    if hashes.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let mut body = json!({ "hashes": hashes, "algorithm": "sha1", "game_versions": [mc_version] });
+    if let Some(l) = loaders {
+        body["loaders"] = json!(l);
+    }
+    Ok(client
+        .post(format!("{API}/version_files/update"))
+        .json(&body)
         .send()
         .await?
         .error_for_status()?
