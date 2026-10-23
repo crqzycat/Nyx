@@ -48,6 +48,12 @@ pub struct Instance {
     pub max_mem_mb: u32,
     #[serde(default)]
     pub extra_jvm_args: Vec<String>,
+    /// Total time the game ran, in seconds
+    #[serde(default)]
+    pub played_secs: u64,
+    /// Unix timestamp (seconds) of the last time the game was closed
+    #[serde(default)]
+    pub last_played: Option<u64>,
 }
 
 /// How the player signs in when launching.
@@ -99,6 +105,8 @@ impl Instance {
             min_mem_mb: default_min(),
             max_mem_mb: default_max(),
             extra_jvm_args: Vec::new(),
+            played_secs: 0,
+            last_played: None,
         };
         instance.save(dirs).await?;
         Ok(instance)

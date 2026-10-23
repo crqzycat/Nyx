@@ -13,6 +13,7 @@ use nyx_core::{
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::oneshot;
 
 struct AppState {
@@ -109,6 +110,47 @@ async fn update_instance_settings(
     instance.extra_jvm_args = jvm_args.split_whitespace().map(String::from).collect();
     instance.save(&state.dirs).await.map_err(err)?;
     Ok(instance)
+}
+
+#[tauri::command]
+async fn rename_instance(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<Instance, String> {
+    let name = name.trim().to_string();
+    if name.is_empty() || name.chars().count() > 40 {
+        return Err("The name must have 1 to 40 characters".into());
+    }
+    let mut instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    instance.name = name;
+    instance.save(&state.dirs).await.map_err(err)?;
+    Ok(instance)
+}
+
+/// The end of the game's `latest.log` (at most 256 KB).
+#[tauri::command]
+async fn read_log(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    let path = instance.game_dir(&state.dirs).join("logs").join("latest.log");
+    let mut file = match tokio::fs::File::open(&path).await {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(err(e)),
+    };
+    let len = file.metadata().await.map_err(err)?.len();
+    let start = len.saturating_sub(256 * 1024);
+    if start > 0 {
+        file.seek(std::io::SeekFrom::Start(start)).await.map_err(err)?;
+    }
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf).await.map_err(err)?;
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    if start > 0 {
+        // the first line is probably cut off
+        return Ok(text.split_once('\n').map(|(_, rest)| rest.to_string()).unwrap_or_default());
+    }
+    Ok(text)
 }
 
 #[tauri::command]
@@ -403,9 +445,19 @@ async fn play(
                 let (stop_tx, stop_rx) = oneshot::channel::<()>();
                 state.running.lock().await.insert(id.clone(), stop_tx);
                 let _ = app.emit("status", json!({ "id": id, "state": "running" }));
+                let started = std::time::Instant::now();
                 tokio::select! {
                     _ = child.wait() => {}
                     _ = stop_rx => { let _ = child.kill().await; }
+                }
+                // Playtime. Reload first so settings changed in the meantime are not overwritten.
+                if let Ok(mut fresh) = Instance::load(&dirs, &id).await {
+                    fresh.played_secs += started.elapsed().as_secs();
+                    fresh.last_played = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .ok();
+                    let _ = fresh.save(&dirs).await;
                 }
                 state.running.lock().await.remove(&id);
                 state.active.lock().await.remove(&id);
@@ -447,6 +499,8 @@ fn main() {
             get_instance,
             update_instance_settings,
             open_folder,
+            rename_instance,
+            read_log,
             search_mods,
             list_mods,
             install_mod,

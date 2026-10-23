@@ -76,6 +76,8 @@ impl Kind {
 pub struct InstalledMod {
     pub project_id: String,
     pub version_id: String,
+    #[serde(default)]
+    pub version_number: String,
     pub title: String,
     /// File name without `.disabled`
     pub filename: String,
@@ -98,6 +100,8 @@ pub struct ModEntry {
     pub title: Option<String>,
     pub project_id: Option<String>,
     pub version_id: Option<String>,
+    /// Empty if unknown
+    pub version_number: String,
     pub icon_url: Option<String>,
     pub dependency: bool,
 }
@@ -219,6 +223,7 @@ pub async fn list(dirs: &Dirs, inst: &Instance, kind: Kind, world: Option<&str>)
             title: record.map(|r| r.title.clone()),
             project_id: record.map(|r| r.project_id.clone()),
             version_id: record.map(|r| r.version_id.clone()),
+            version_number: record.map(|r| r.version_number.clone()).unwrap_or_default(),
             icon_url: record.and_then(|r| r.icon_url.clone()),
             dependency: record.is_some_and(|r| r.dependency),
         });
@@ -297,6 +302,7 @@ pub async fn install(
         let record = InstalledMod {
             project_id: pid,
             version_id: version.id.clone(),
+            version_number: version.version_number.clone(),
             title: info.title,
             filename: file.filename.clone(),
             icon_url: info.icon_url,
@@ -452,6 +458,7 @@ pub async fn set_version(
     let record = match existing {
         Some(i) => {
             records[i].version_id = version.id.clone();
+            records[i].version_number = version.version_number.clone();
             records[i].filename = file.filename.clone();
             records[i].clone()
         }
@@ -460,6 +467,7 @@ pub async fn set_version(
             let record = InstalledMod {
                 project_id: version.project_id.clone(),
                 version_id: version.id.clone(),
+                version_number: version.version_number.clone(),
                 title: info.title,
                 filename: file.filename.clone(),
                 icon_url: info.icon_url,
@@ -512,6 +520,7 @@ pub async fn identify_installed(
         records.push(InstalledMod {
             project_id: v.project_id.clone(),
             version_id: v.id.clone(),
+            version_number: v.version_number.clone(),
             title: p.title.clone(),
             filename: base,
             icon_url: p.icon_url.clone(),
