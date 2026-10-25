@@ -18,6 +18,8 @@ pub struct LaunchOptions {
     pub min_mem_mb: u32,
     pub max_mem_mb: u32,
     pub extra_jvm_args: Vec<String>,
+    /// Appended to the game arguments, e.g. `--quickPlaySingleplayer <world>`
+    pub extra_game_args: Vec<String>,
 }
 
 impl LaunchOptions {
@@ -32,6 +34,7 @@ impl LaunchOptions {
             min_mem_mb: 512,
             max_mem_mb: 2048,
             extra_jvm_args: Vec::new(),
+            extra_game_args: Vec::new(),
         }
     }
 }
@@ -191,6 +194,7 @@ pub async fn prepare_launch(
     args.extend(jvm_args);
     args.push(v.main_class.clone());
     args.extend(game_args);
+    args.extend(opts.extra_game_args.iter().cloned());
 
     Ok(LaunchCommand {
         java: opts.java.clone(),
@@ -220,6 +224,7 @@ impl LaunchOptions {
             min_mem_mb: 512,
             max_mem_mb: 2048,
             extra_jvm_args: Vec::new(),
+            extra_game_args: Vec::new(),
         }
     }
 }

@@ -64,6 +64,10 @@ impl Dirs {
 }
 
 impl Dirs {
+    pub fn settings_file(&self) -> PathBuf {
+        self.root.join("settings.json")
+    }
+
     pub fn account_file(&self) -> PathBuf {
         self.root.join("account.json")
     }

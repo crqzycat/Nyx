@@ -24,7 +24,7 @@
   .nav-btn { width:46px; height:46px; border-radius:14px; background:transparent; color:var(--dim); padding:0; display:flex; align-items:center; justify-content:center; }
   .nav-btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
   .nav-btn:hover:not(:disabled) { background:var(--card); color:var(--text); }
-  .nav-btn.active { background:var(--accent); color:#fff; box-shadow:0 4px 0 var(--accent-dark); }
+  .nav-btn.active { background:var(--accent); color:var(--on-accent); box-shadow:0 4px 0 var(--accent-dark); }
   .nav-spacer { flex:1; }
   #avatar { width:40px; height:40px; border-radius:50%; background:var(--card); border:2px solid var(--line); color:var(--accent2); font-weight:700; padding:0; }
 
@@ -36,7 +36,7 @@
   button { border:0; border-radius:10px; padding:10px 16px; font:inherit; color:var(--text); background:var(--card); cursor:pointer; }
   button:hover:not(:disabled) { background:#262040; }
   button:disabled { opacity:.45; cursor:default; }
-  .primary, .play { background:var(--accent); color:#fff; font-weight:600; box-shadow:0 4px 0 var(--accent-dark); transition:transform .06s, box-shadow .06s; }
+  .primary, .play { background:var(--accent); color:var(--on-accent); font-weight:600; box-shadow:0 4px 0 var(--accent-dark); transition:transform .06s, box-shadow .06s; }
   .primary:hover:not(:disabled), .play:hover:not(:disabled) { background:var(--accent2); }
   .primary:active:not(:disabled), .play:active:not(:disabled) { transform:translateY(3px); box-shadow:0 1px 0 var(--accent-dark); }
 
@@ -216,7 +216,34 @@
     .theme-cards { grid-template-columns:1fr; }
   }
 
+  .dup { position:absolute; top:8px; right:44px; width:30px; height:30px; padding:0; background:rgba(13,11,20,.6); color:var(--dim); border-radius:50%; opacity:0; transition:opacity .15s; }
+  .card:hover .dup { opacity:1; }
+  .dup:hover:not(:disabled) { background:var(--accent); color:var(--on-accent); }
+  #status.link { pointer-events:auto; cursor:pointer; text-decoration:underline; }
+  .swatches { display:flex; gap:10px; flex-wrap:wrap; }
+  .sw { width:30px; height:30px; border-radius:50%; padding:0; border:2px solid transparent; }
+  .sw.active { border-color:var(--text); }
+  input[type=color] { padding:2px; height:38px; width:64px; }
+  .o-icon-row { display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  .o-icon { width:64px; height:64px; font-size:30px; border-radius:14px; }
+  .o-icon-btns { display:flex; gap:8px; flex-wrap:wrap; }
+  .w-row, .f-row { display:grid; align-items:center; gap:14px; padding:10px 14px; border-top:1px solid var(--line); }
+  .w-row:first-child, .f-row:first-child { border-top:0; }
+  .w-row { grid-template-columns:52px minmax(0,1fr) auto; }
+  .w-icon { width:48px; height:48px; border-radius:10px; background:var(--card); object-fit:cover; }
+  .w-row .t, .f-row .t { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .w-row .d, .f-row .d { color:var(--dim); font-size:12px; }
+  .f-row { grid-template-columns:20px minmax(0,1fr) 90px 100px auto; padding:8px 14px; }
+  .f-row.dir { cursor:pointer; }
+  .f-row:hover { background:var(--card); }
+  .f-row svg { width:18px; height:18px; fill:none; stroke:var(--dim); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .f-row .m-icon-btn svg { stroke:currentColor; }
+  .f-row .grow { min-width:0; }
+  .f-crumbs { flex:1; display:flex; align-items:center; flex-wrap:wrap; gap:2px; align-self:center; min-width:0; }
+  .f-crumbs .link { padding:2px 4px; }
+  @media (max-width: 760px) { .f-row { grid-template-columns:20px minmax(0,1fr) auto; } .f-size, .f-date { display:none; } }
 </style>
+
 
 </head>
 <body>
@@ -255,6 +282,7 @@
       <h2>Settings</h2>
       <div class="subtabs">
         <button class="stab active" data-set="account">Account</button>
+        <button class="stab" data-set="general">General</button>
         <button class="stab" data-set="customize">Customize</button>
       </div>
       <div id="set-account">
@@ -262,7 +290,8 @@
         <h3>Account</h3>
         <div id="account"></div>
         <label class="check"><span class="switch"><input type="checkbox" id="online"><span class="slider"></span></span> Play online with this account</label>
-        <button id="login">Microsoft login</button>
+        <label>Azure client ID <input id="clientId" placeholder="00000000-0000-0000-0000-000000000000"></label>
+        <div class="actions"><button id="saveClientId">Save ID</button><button id="login">Microsoft login</button></div>
       </div>
       <div class="panel">
         <h3>Offline</h3>
@@ -271,7 +300,27 @@
         </label>
       </div>
     </div>
+      <div id="set-general" style="display:none">
+        <div class="panel">
+          <h3>New instances</h3>
+          <label>Minimum memory (MB) <input type="number" id="gMin" min="256" step="256"></label>
+          <label>Maximum memory (MB) <input type="number" id="gMax" min="256" step="256"></label>
+        </div>
+        <div class="panel">
+          <h3>Java</h3>
+          <div class="note">Leave this empty and Nyx finds or downloads the right Java for each Minecraft version.</div>
+          <label>Java executable <input id="gJava" placeholder="C:\Program Files\Java\jdk-21\bin\java.exe"></label>
+          <div><button id="gJavaBrowse">Browse…</button></div>
+        </div>
+        <button class="primary" id="gSave">Save</button>
+      </div>
       <div id="set-customize" style="display:none">
+        <div class="panel" style="max-width:640px">
+          <h3>Accent color</h3>
+          <div class="swatches" id="swatches"></div>
+          <label>Custom color <input type="color" id="accentPick"></label>
+          <div><button id="accentReset">Reset</button></div>
+        </div>
         <div class="panel" style="max-width:640px">
           <h3>Layout</h3>
           <div class="note">Choose how the instance pages are laid out. The colors stay the same. More ways to customize will follow here.</div>
@@ -352,6 +401,8 @@
       </div>
       <div class="m-tabs">
         <button class="m-tab active" data-mtab="content"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Content</button>
+        <button class="m-tab" data-mtab="worlds"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg>Worlds</button>
+        <button class="m-tab" data-mtab="files"><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v10H3z"/></svg>Files</button>
         <button class="m-tab" data-mtab="logs"><svg viewBox="0 0 24 24"><path d="M4 17l6-6-6-6M12 19h8"/></svg>Logs</button>
         <button class="m-tab" data-mtab="options"><svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Options</button>
       </div>
@@ -389,6 +440,23 @@
         </div>
       </div>
 
+      <div class="m-pane" id="m-worlds">
+        <div class="m-toolbar">
+          <span class="note" style="flex:1;align-self:center">Worlds of this instance. Play joins the world directly (Minecraft 1.20 and newer).</span>
+          <button class="m-btn" id="wOpen">Open saves folder</button>
+        </div>
+        <div class="m-table"><div id="wRows"></div></div>
+      </div>
+
+      <div class="m-pane" id="m-files">
+        <div class="m-toolbar">
+          <div class="f-crumbs" id="fCrumbs"></div>
+          <button class="m-btn" id="fAdd">Add files</button>
+          <button class="m-btn" id="fOpen">Open in Explorer</button>
+        </div>
+        <div class="m-table"><div id="fRows"></div></div>
+      </div>
+
       <div class="m-pane" id="m-logs">
         <div class="m-toolbar">
           <span class="note" style="flex:1;align-self:center">Live view of the game's latest.log</span>
@@ -401,12 +469,25 @@
         <div class="m-options">
           <div class="panel">
             <h3>General</h3>
+            <div class="o-icon-row">
+              <div class="m-icon o-icon" id="oIcon"></div>
+              <div class="o-icon-btns">
+                <button id="oIconPick">Choose image…</button>
+                <button id="oIconClear">Remove image</button>
+              </div>
+            </div>
             <label>Instance name <input id="oName" maxlength="40"></label>
             <button class="primary" id="oSaveName">Save name</button>
           </div>
           <div class="panel">
             <h3>Installation</h3>
-            <div class="kv" id="oInfo"></div>
+            <label>Platform
+              <select id="oLoader"><option value="vanilla">Vanilla</option><option value="fabric">Fabric</option></select>
+            </label>
+            <label>Game version <select id="oVersion"></select></label>
+            <label id="oLoaderVerWrap">Loader version <select id="oLoaderVer"></select></label>
+            <button class="primary" id="oApplyInstall">Apply</button>
+            <div class="note">Mods stay as they are. Check the Content tab for updates afterwards.</div>
           </div>
           <div class="panel">
             <h3>Java and memory</h3>
@@ -417,7 +498,11 @@
           </div>
           <div class="panel">
             <h3>Instance</h3>
-            <div><button id="oFolder">Open game folder</button></div>
+            <div class="o-icon-btns">
+              <button id="oFolder">Open game folder</button>
+              <button id="oDuplicate">Duplicate</button>
+              <button id="oExport">Export as .mrpack</button>
+            </div>
           </div>
           <div class="panel">
             <h3>Delete instance</h3>
@@ -500,6 +585,7 @@
     <div id="loginUrl" class="code" style="font-size:14px;letter-spacing:0"></div>
     <div>and enter the code:</div>
     <div id="loginCode" class="code"></div>
+    <div class="row"><button id="loginCopy">Copy code</button><button class="primary" id="loginOpen">Open page</button></div>
   </div>
 </dialog>
 
@@ -545,6 +631,7 @@ function confirmDialog(title, text, okLabel = 'Remove') {
 
 function setStatus(text, isError = false) {
   const s = $('#status');
+  s.onclick = null;
   s.textContent = text;
   s.className = isError ? 'error' : '';
 }
@@ -566,7 +653,7 @@ function applyPlayState(btn, id) {
 function updateButtons() {
   document.querySelectorAll('.play[data-id]').forEach((b) => applyPlayState(b, b.dataset.id));
   if (current) { applyPlayState($('#dPlay'), current.id); applyPlayState($('#mPlay'), current.id); }
-  document.querySelectorAll('.del[data-id]').forEach((b) => (b.disabled = !!games[b.dataset.id]));
+  document.querySelectorAll('.del[data-id], .dup[data-id]').forEach((b) => (b.disabled = !!games[b.dataset.id]));
 }
 
 const anyStarting = () => Object.values(games).includes('starting');
@@ -577,6 +664,35 @@ function coverStyle(id) {
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 60;
   h += 250;
   return `background:linear-gradient(135deg, hsl(${h} 55% 34%), hsl(${h + 35} 60% 16%))`;
+}
+
+const icons = {}; // instance id -> custom icon as data URL
+
+async function loadIcons() {
+  try {
+    const map = await invoke('get_icons');
+    for (const k of Object.keys(icons)) delete icons[k];
+    Object.assign(icons, map);
+  } catch (e) { /* ignore */ }
+}
+
+function coverCss(id) {
+  return icons[id] ? `background:#000 center / cover no-repeat url("${icons[id]}")` : coverStyle(id);
+}
+
+async function duplicateInstance(id) {
+  setStatus('Copying instance…');
+  try {
+    const copy = await invoke('duplicate_instance', { id });
+    setStatus(`Created "${copy.name}"`);
+  } catch (e) { setStatus(String(e), true); }
+  refresh();
+}
+
+function dupButton(i) {
+  const btn = el('button', { className: 'dup', textContent: '⧉', title: 'Duplicate', onclick: (e) => { e.stopPropagation(); duplicateInstance(i.id); } });
+  btn.dataset.id = i.id;
+  return btn;
 }
 
 function delButton(i) {
@@ -593,19 +709,21 @@ function playButton(id) {
 
 async function refresh() {
   const list = await invoke('list_instances');
+  await loadIcons();
   const grid = $('#grid');
   grid.replaceChildren();
   for (const i of list) {
     names[i.id] = i.name;
     const loader = i.loader === 'fabric' ? 'Fabric' + (i.loader_version ? ' ' + i.loader_version : '') : 'Vanilla';
     grid.append(el('div', { className: 'card', onclick: () => openDetail(i.id) },
-      el('div', { className: 'cover', style: coverStyle(i.id), textContent: (i.name[0] || '?').toUpperCase() }),
+      el('div', { className: 'cover', style: coverCss(i.id), textContent: icons[i.id] ? '' : (i.name[0] || '?').toUpperCase() }),
       el('div', { className: 'body' },
         el('h3', { textContent: i.name, title: i.name }),
         el('div', { className: 'chips' },
           el('span', { className: 'chip', textContent: i.mc_version }),
           el('span', { className: 'chip', textContent: loader })),
         playButton(i.id)),
+      dupButton(i),
       delButton(i)));
   }
   grid.append(el('button', { className: 'new-card', onclick: openNew },
@@ -623,12 +741,12 @@ async function stopGame(id) {
   try { await invoke('stop', { id }); } catch (e) { setStatus(String(e), true); }
 }
 
-async function play(id) {
+async function play(id, world = null) {
   games[id] = 'starting';
   updateButtons();
   setStatus(`${instName(id)}: Preparing…`);
   try {
-    await invoke('play', { id, player: $('#player').value.trim() || 'Player', online: $('#online').checked });
+    await invoke('play', { id, player: $('#player').value.trim() || 'Player', online: $('#online').checked, world });
   } catch (e) {
     setStatus(`${instName(id)}: ${e}`, true);
     delete games[id];
@@ -691,7 +809,23 @@ $('#player').onchange = () => localStorage.setItem('player', $('#player').value)
 $('#online').checked = localStorage.getItem('online') === '1';
 $('#online').onchange = () => localStorage.setItem('online', $('#online').checked ? '1' : '0');
 
+let loginInfo = null;
+
+$('#loginOpen').onclick = () => invoke('open_url', { url: loginInfo.url }).catch((e) => setStatus(String(e), true));
+$('#loginCopy').onclick = () => navigator.clipboard.writeText(loginInfo.code).then(() => setStatus('Code copied'));
+
+async function loadClientId() {
+  try { $('#clientId').value = await invoke('get_client_id'); } catch (e) { /* ignore */ }
+}
+$('#saveClientId').onclick = async () => {
+  try {
+    await invoke('save_client_id', { clientId: $('#clientId').value });
+    setStatus('Client ID saved');
+  } catch (e) { setStatus(String(e), true); }
+};
+
 listen('login-code', (e) => {
+  loginInfo = e.payload;
   $('#loginUrl').textContent = e.payload.url;
   $('#loginCode').textContent = e.payload.code;
   if (!$('#loginDialog').open) $('#loginDialog').showModal();
@@ -704,18 +838,30 @@ listen('progress', (e) => {
   setStatus(`${instName(id)}: Downloading ${done} / ${total}`);
 });
 
+function showCrash(id, name, code) {
+  setStatus(`${name} crashed (exit code ${code ?? '?'}). Click here to see the log.`, true);
+  const s = $('#status');
+  s.classList.add('link');
+  s.onclick = async () => {
+    s.onclick = null;
+    if (layout() === 'modern') { await openModern(id); setMTab('logs'); }
+    else invoke('open_folder', { id }).catch((e) => setStatus(String(e), true));
+  };
+}
+
 listen('status', (e) => {
-  const { id, state, message } = e.payload;
+  const { id, state, message, crashed, code } = e.payload;
   const name = instName(id);
   if ($('#loginDialog').open) $('#loginDialog').close();
   if (state === 'installing') setStatus(`${name}: Checking files…`);
   if (state === 'running') { games[id] = 'running'; setStatus(`${name} is running`); }
-  if (state === 'exited') { delete games[id]; setStatus(`${name} closed`); }
+  if (state === 'exited') { delete games[id]; if (crashed) showCrash(id, name, code); else setStatus(`${name} closed`); }
   if (state === 'error') { delete games[id]; setStatus(`${name}: ${message}`, true); }
   if (state !== 'installing' && !anyStarting()) $('#bar').style.display = 'none';
   updateButtons();
   if (state === 'running' || state === 'exited') refresh();
   if (state === 'exited') refreshMHeader();
+  if ((state === 'running' || state === 'exited') && M.inst && activeMTab === 'worlds' && $('#tab-mdetail').classList.contains('active')) loadWorldsTab();
 });
 
 // ---------- instance detail ----------
@@ -1132,9 +1278,90 @@ document.querySelectorAll('.theme-card').forEach((c) => (c.onclick = () => {
 
 document.querySelectorAll('.stab').forEach((b) => (b.onclick = () => {
   document.querySelectorAll('.stab').forEach((x) => x.classList.toggle('active', x === b));
-  $('#set-account').style.display = b.dataset.set === 'account' ? 'block' : 'none';
-  $('#set-customize').style.display = b.dataset.set === 'customize' ? 'block' : 'none';
+  for (const n of ['account', 'general', 'customize']) $('#set-' + n).style.display = b.dataset.set === n ? 'block' : 'none';
+  if (b.dataset.set === 'general') loadGeneral();
 }));
+
+async function loadGeneral() {
+  try {
+    const st = await invoke('get_settings');
+    $('#gMin').value = st.default_min_mem_mb;
+    $('#gMax').value = st.default_max_mem_mb;
+    $('#gJava').value = st.java_path || '';
+  } catch (e) { setStatus(String(e), true); }
+}
+
+$('#gJavaBrowse').onclick = async () => {
+  const filters = navigator.userAgent.includes('Windows') ? [{ name: 'Java', extensions: ['exe'] }] : undefined;
+  try {
+    const path = await window.__TAURI__.dialog.open({ multiple: false, filters });
+    if (path) $('#gJava').value = path;
+  } catch (e) { setStatus(String(e), true); }
+};
+
+$('#gSave').onclick = async () => {
+  try {
+    await invoke('save_settings', {
+      defaultMinMemMb: Number($('#gMin').value),
+      defaultMaxMemMb: Number($('#gMax').value),
+      javaPath: $('#gJava').value.trim() || null,
+    });
+    setStatus('Settings saved');
+  } catch (e) { setStatus(String(e), true); }
+};
+
+// ---------- accent color ----------
+const ACCENTS = ['#8b5cf6', '#3b82f6', '#06b6d4', '#22c55e', '#eab308', '#f97316', '#ef4444', '#ec4899'];
+
+function hexToHsl(hex) {
+  const r = parseInt(hex.slice(1, 3), 16) / 255, g = parseInt(hex.slice(3, 5), 16) / 255, b = parseInt(hex.slice(5, 7), 16) / 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  let h = 0, s = 0;
+  const l = (max + min) / 2;
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === r) h = (g - b) / d + (g < b ? 6 : 0);
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h *= 60;
+  }
+  return [h, s * 100, l * 100];
+}
+
+function hslToHex(h, s, l) {
+  s /= 100; l /= 100;
+  const k = (n) => (n + h / 30) % 12;
+  const a = s * Math.min(l, 1 - l);
+  const f = (n) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)))));
+  return '#' + [f(0), f(8), f(4)].map((v) => v.toString(16).padStart(2, '0')).join('');
+}
+
+function applyAccent(hex) {
+  const [h, s, l] = hexToHsl(hex);
+  const root = document.documentElement.style;
+  root.setProperty('--accent', hex);
+  root.setProperty('--accent2', hslToHex(h, s, Math.min(l + 12, 85)));
+  root.setProperty('--accent-dark', hslToHex(h, s, Math.max(l - 18, 8)));
+  const lum = (0.299 * parseInt(hex.slice(1, 3), 16) + 0.587 * parseInt(hex.slice(3, 5), 16) + 0.114 * parseInt(hex.slice(5, 7), 16)) / 255;
+  root.setProperty('--on-accent', lum > 0.6 ? '#000' : '#fff');
+  $('#accentPick').value = hex;
+  document.querySelectorAll('.sw').forEach((b) => b.classList.toggle('active', b.dataset.color === hex));
+}
+
+$('#swatches').replaceChildren(...ACCENTS.map((c) => {
+  const b = el('button', { className: 'sw', title: c, style: `background:${c}`, onclick: () => setAccent(c) });
+  b.dataset.color = c;
+  return b;
+}));
+
+function setAccent(hex) {
+  localStorage.setItem('accent', hex);
+  applyAccent(hex);
+}
+$('#accentPick').oninput = (e) => setAccent(e.target.value);
+$('#accentReset').onclick = () => { localStorage.removeItem('accent'); applyAccent(ACCENTS[0]); };
+applyAccent(localStorage.getItem('accent') || ACCENTS[0]);
 
 applyLayout(localStorage.getItem('layout') === 'classic' ? 'classic' : 'modern');
 
@@ -1168,8 +1395,8 @@ function fmtPlaytime(secs) {
 function renderMHeader() {
   const i = M.inst;
   const loader = i.loader === 'fabric' ? 'Fabric' + (i.loader_version ? ' ' + i.loader_version : '') : 'Vanilla';
-  $('#mIcon').style.cssText = coverStyle(i.id);
-  $('#mIcon').textContent = (i.name[0] || '?').toUpperCase();
+  $('#mIcon').style.cssText = coverCss(i.id);
+  $('#mIcon').textContent = icons[i.id] ? '' : (i.name[0] || '?').toUpperCase();
   $('#mName').textContent = i.name;
   $('#mCrumb').textContent = i.name;
   const meta = [el('span', { textContent: `${loader} · Minecraft ${i.mc_version}` })];
@@ -1210,11 +1437,16 @@ async function openModern(id) {
 
 // --- tabs
 let logTimer = null;
+let activeMTab = 'content';
 
 function setMTab(name) {
   document.querySelectorAll('.m-tab').forEach((b) => b.classList.toggle('active', b.dataset.mtab === name));
   document.querySelectorAll('.m-pane').forEach((p) => p.classList.toggle('active', p.id === 'm-' + name));
+  activeMTab = name;
   stopLogs();
+  if (name === 'worlds') loadWorldsTab();
+  if (name === 'files') loadFilesTab('');
+  if (name === 'options') fillOptions();
   if (name === 'logs') {
     pollLog();
     logTimer = setInterval(pollLog, 1500);
@@ -1596,7 +1828,113 @@ async function bProcess() {
   BQ.busy = false;
 }
 
+// --- worlds
+async function loadWorldsTab() {
+  if (!M.inst) return;
+  const id = M.inst.id;
+  const box = $('#wRows');
+  box.replaceChildren(el('div', { className: 'm-empty', textContent: 'Loading…' }));
+  let worlds = [];
+  try { worlds = await invoke('list_world_infos', { id }); } catch (e) { setStatus(String(e), true); }
+  if (!M.inst || M.inst.id !== id || activeMTab !== 'worlds') return;
+  box.replaceChildren();
+  if (!worlds.length) {
+    box.append(el('div', { className: 'm-empty', textContent: 'No worlds yet. Start the game and create one.' }));
+    return;
+  }
+  const running = !!games[id];
+  for (const w of worlds) {
+    box.append(el('div', { className: 'w-row' },
+      w.icon ? el('img', { className: 'w-icon', src: w.icon }) : el('div', { className: 'w-icon' }),
+      el('div', { className: 'grow' },
+        el('div', { className: 't', textContent: w.folder }),
+        el('div', { className: 'd', textContent: w.last_modified ? 'Last played ' + new Date(w.last_modified * 1000).toLocaleString() : '' })),
+      el('div', { className: 'm-actions' },
+        el('button', {
+          className: 'primary small', textContent: 'Play', disabled: running,
+          title: running ? 'The instance is already running' : 'Start Minecraft and join this world',
+          onclick: () => play(id, w.folder),
+        }),
+        el('button', { className: 'm-btn', textContent: 'Open folder', onclick: () => invoke('open_world_folder', { id, folder: w.folder }).catch((e) => setStatus(String(e), true)) }))));
+  }
+}
+$('#wOpen').onclick = () => invoke('open_path', { id: M.inst.id, rel: 'saves' }).catch((e) => setStatus(String(e), true));
+
+// --- files
+const F = { rel: '' };
+const ICON_FOLDER = 'M3 7h6l2 2h10v10H3z';
+const ICON_FILE = 'M6 3h8l4 4v14H6zM14 3v4h4';
+const ICON_OPEN = 'M14 4h6v6M20 4l-9 9M10 6H5v13h13v-5';
+const joinRel = (a, b) => (a ? `${a}/${b}` : b);
+
+function fmtSize(n) {
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  if (n >= 1024) return Math.round(n / 1024) + ' KB';
+  return n + ' B';
+}
+
+function renderCrumbs() {
+  const parts = F.rel ? F.rel.split('/') : [];
+  const nodes = [el('button', { className: 'link', textContent: 'game', onclick: () => loadFilesTab('') })];
+  parts.forEach((p, i) => {
+    nodes.push(el('span', { textContent: '/' }));
+    nodes.push(el('button', { className: 'link', textContent: p, onclick: () => loadFilesTab(parts.slice(0, i + 1).join('/')) }));
+  });
+  $('#fCrumbs').replaceChildren(...nodes);
+}
+
+async function loadFilesTab(rel = F.rel) {
+  if (!M.inst) return;
+  const id = M.inst.id;
+  F.rel = rel;
+  renderCrumbs();
+  let list = [];
+  try { list = await invoke('list_files', { id, rel }); } catch (e) { setStatus(String(e), true); }
+  if (!M.inst || M.inst.id !== id || F.rel !== rel) return;
+  const box = $('#fRows');
+  box.replaceChildren();
+  if (!list.length) box.append(el('div', { className: 'm-empty', textContent: 'This folder is empty.' }));
+  for (const f of list) {
+    const path = joinRel(rel, f.name);
+    box.append(el('div', { className: 'f-row' + (f.is_dir ? ' dir' : ''), onclick: f.is_dir ? () => loadFilesTab(path) : null },
+      svg(f.is_dir ? ICON_FOLDER : ICON_FILE),
+      el('div', { className: 'grow' }, el('div', { className: 't', textContent: f.name, title: f.name })),
+      el('div', { className: 'd f-size', textContent: f.is_dir ? '' : fmtSize(f.size) }),
+      el('div', { className: 'd f-date', textContent: f.modified ? new Date(f.modified * 1000).toLocaleDateString() : '' }),
+      el('div', { className: 'm-actions' },
+        el('button', { className: 'm-icon-btn', title: 'Show in Explorer', onclick: (e) => { e.stopPropagation(); invoke('open_path', { id, rel: path }).catch((err) => setStatus(String(err), true)); } }, svg(ICON_OPEN)),
+        el('button', { className: 'm-icon-btn del', title: 'Delete', onclick: (e) => { e.stopPropagation(); deleteFile(rel, f); } }, svg(ICON_TRASH)))));
+  }
+}
+
+async function deleteFile(rel, f) {
+  const text = f.is_dir ? 'The folder and everything in it will be deleted.' : 'The file will be deleted.';
+  if (!(await confirmDialog(`Delete "${f.name}"?`, text, 'Delete'))) return;
+  try { await invoke('delete_file', { id: M.inst.id, rel: joinRel(rel, f.name) }); } catch (e) { setStatus(String(e), true); }
+  loadFilesTab(rel);
+}
+
+$('#fAdd').onclick = async () => {
+  let paths = null;
+  try { paths = await window.__TAURI__.dialog.open({ multiple: true }); } catch (e) { setStatus(String(e), true); return; }
+  if (!paths || !paths.length) return;
+  try {
+    const n = await invoke('add_files', { id: M.inst.id, rel: F.rel, paths });
+    setStatus(`Added ${n} file(s)`);
+  } catch (e) { setStatus(String(e), true); }
+  loadFilesTab(F.rel);
+};
+$('#fOpen').onclick = () => invoke('open_path', { id: M.inst.id, rel: F.rel }).catch((e) => setStatus(String(e), true));
+
 // --- options
+let installToken = 0;
+
+function setIconPreview() {
+  const i = M.inst;
+  $('#oIcon').style.cssText = coverCss(i.id);
+  $('#oIcon').textContent = icons[i.id] ? '' : (i.name[0] || '?').toUpperCase();
+}
+
 function fillOptions() {
   const i = M.inst;
   if (!i) return;
@@ -1604,14 +1942,75 @@ function fillOptions() {
   $('#oMin').value = i.min_mem_mb;
   $('#oMax').value = i.max_mem_mb;
   $('#oJvm').value = i.extra_jvm_args.join(' ');
-  const rows = [
-    ['Game version', i.mc_version],
-    ['Platform', i.loader === 'fabric' ? 'Fabric' : 'Vanilla'],
-    ['Loader version', i.loader === 'fabric' ? (i.loader_version || 'chosen on first launch') : '–'],
-    ['Playtime', fmtPlaytime(i.played_secs) || '–'],
-  ];
-  $('#oInfo').replaceChildren(...rows.flatMap(([k, v]) => [el('span', { textContent: k }), el('span', { textContent: v })]));
+  setIconPreview();
+  $('#oLoader').value = i.loader;
+  fillOVersions(i.mc_version, ++installToken);
 }
+
+async function fillOVersions(selected, token) {
+  const loader = $('#oLoader').value;
+  let versions = [];
+  try { versions = await invoke('release_versions', { loader }); } catch (e) { versions = []; }
+  if (token !== installToken) return;
+  // keep the current version selectable even if the list does not contain it (e.g. offline)
+  if (selected === M.inst.mc_version && loader === M.inst.loader && !versions.includes(selected)) versions = [selected, ...versions];
+  $('#oVersion').replaceChildren(...versions.map((v) => el('option', { value: v, textContent: v })));
+  if (versions.includes(selected)) $('#oVersion').value = selected;
+  await fillOLoaderVersions(token);
+}
+
+async function fillOLoaderVersions(token) {
+  const isFabric = $('#oLoader').value === 'fabric';
+  $('#oLoaderVerWrap').style.display = isFabric ? 'flex' : 'none';
+  if (!isFabric) return;
+  let list = [];
+  try { list = await invoke('loader_versions', { mcVersion: $('#oVersion').value }); } catch (e) { list = []; }
+  if (token !== installToken) return;
+  const i = M.inst;
+  const pinned = i.loader === 'fabric' && $('#oVersion').value === i.mc_version ? i.loader_version : null;
+  $('#oLoaderVer').replaceChildren(
+    el('option', { value: '', textContent: 'Newest (chosen at launch)' }),
+    ...list.map((v) => el('option', { value: v, textContent: v })));
+  $('#oLoaderVer').value = pinned && list.includes(pinned) ? pinned : '';
+}
+$('#oLoader').onchange = () => fillOVersions($('#oVersion').value, ++installToken);
+$('#oVersion').onchange = () => fillOLoaderVersions(++installToken);
+
+$('#oApplyInstall').onclick = async () => {
+  const i = M.inst;
+  const loader = $('#oLoader').value;
+  const mcVersion = $('#oVersion').value;
+  const loaderVersion = loader === 'fabric' ? ($('#oLoaderVer').value || null) : null;
+  if (!(await confirmDialog('Change installation?', 'Mods stay as they are and may not work with the new version. Check the Content tab for updates afterwards.', 'Change'))) return;
+  try {
+    M.inst = await invoke('change_installation', { id: i.id, mcVersion, loader, loaderVersion });
+    current = M.inst;
+    M.updates = {};
+    renderMHeader();
+    fillOptions();
+    setStatus(`Now ${loader === 'fabric' ? 'Fabric' : 'Vanilla'} ${mcVersion}. Check the Content tab for updates.`);
+  } catch (e) { setStatus(String(e), true); }
+};
+
+$('#oIconPick').onclick = async () => {
+  let path = null;
+  try {
+    path = await window.__TAURI__.dialog.open({ multiple: false, filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }] });
+  } catch (e) { setStatus(String(e), true); return; }
+  if (!path) return;
+  try {
+    icons[M.inst.id] = await invoke('set_icon', { id: M.inst.id, path });
+    setIconPreview();
+    renderMHeader();
+  } catch (e) { setStatus(String(e), true); }
+};
+
+$('#oIconClear').onclick = async () => {
+  try { await invoke('clear_icon', { id: M.inst.id }); } catch (e) { setStatus(String(e), true); return; }
+  delete icons[M.inst.id];
+  setIconPreview();
+  renderMHeader();
+};
 
 $('#oSaveName').onclick = async () => {
   try {
@@ -1619,6 +2018,7 @@ $('#oSaveName').onclick = async () => {
     current = M.inst;
     names[M.inst.id] = M.inst.name;
     renderMHeader();
+    setIconPreview();
     setStatus('Name saved');
   } catch (e) { setStatus(String(e), true); }
 };
@@ -1637,6 +2037,20 @@ $('#oSaveMem').onclick = async () => {
 };
 
 $('#oFolder').onclick = () => invoke('open_folder', { id: M.inst.id }).catch((e) => setStatus(String(e), true));
+$('#oDuplicate').onclick = () => duplicateInstance(M.inst.id);
+
+$('#oExport').onclick = async () => {
+  let path = null;
+  try {
+    path = await window.__TAURI__.dialog.save({ defaultPath: `${M.inst.name}.mrpack`, filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }] });
+  } catch (e) { setStatus(String(e), true); return; }
+  if (!path) return;
+  setStatus('Exporting…');
+  try {
+    const r = await invoke('export_mrpack', { id: M.inst.id, path });
+    setStatus(`Exported: ${r.linked} files linked from Modrinth, ${r.included} files included in the pack`);
+  } catch (e) { setStatus(String(e), true); }
+};
 
 $('#oDelete').onclick = async () => {
   const i = M.inst;
@@ -1653,6 +2067,7 @@ $('#oDelete').onclick = async () => {
 
 refresh();
 showAccount();
+loadClientId();
 </script>
 </body>
 </html>

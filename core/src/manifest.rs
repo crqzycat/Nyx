@@ -23,6 +23,30 @@ pub struct VersionEntry {
     pub sha1: String,
 }
 
+/// Like `fetch_manifest`, but remembers the list on disk and falls back to it when offline.
+pub async fn fetch_manifest_cached(
+    client: &reqwest::Client,
+    dirs: &crate::paths::Dirs,
+) -> anyhow::Result<VersionManifest> {
+    let cache = dirs.root.join("version_manifest.json");
+    let online: anyhow::Result<String> = async {
+        Ok(client.get(MANIFEST_URL).send().await?.error_for_status()?.text().await?)
+    }
+    .await;
+    match online {
+        Ok(text) => {
+            let manifest: VersionManifest = serde_json::from_str(&text)?;
+            let _ = tokio::fs::create_dir_all(&dirs.root).await;
+            let _ = tokio::fs::write(&cache, text).await;
+            Ok(manifest)
+        }
+        Err(e) => match tokio::fs::read(&cache).await {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Err(_) => Err(e),
+        },
+    }
+}
+
 pub async fn fetch_manifest(client: &reqwest::Client) -> anyhow::Result<VersionManifest> {
     Ok(client
         .get(MANIFEST_URL)

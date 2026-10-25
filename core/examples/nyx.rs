@@ -87,7 +87,7 @@ async fn main() -> Result<()> {
                 }
             };
 
-            let mut child = launch_instance(&client, &dirs, &mut instance, auth, |done, total| {
+            let mut child = launch_instance(&client, &dirs, &mut instance, auth, None, |done, total| {
                 if done % 200 == 0 || done == total {
                     println!("downloaded {done}/{total}");
                 }

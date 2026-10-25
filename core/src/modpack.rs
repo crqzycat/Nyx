@@ -1,11 +1,13 @@
 //! Modrinth modpacks (`.mrpack`): creates a new instance with everything the pack contains.
 
 use std::collections::HashMap;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
+use sha2::Sha512;
 
 use crate::download::{download_all, download_verified, DownloadTask};
 use crate::instance::{Instance, Loader};
@@ -201,4 +203,151 @@ pub async fn install_modpack(
     let result = import_mrpack(client, dirs, &dest, on_progress).await;
     let _ = tokio::fs::remove_file(&dest).await;
     result
+}
+
+// ---------------------------------------------------------------- export
+
+#[derive(Serialize, Debug, Clone)]
+pub struct ExportSummary {
+    /// Files that the pack downloads from Modrinth
+    pub linked: usize,
+    /// Files copied into the pack itself (not found on Modrinth, configs)
+    pub included: usize,
+}
+
+struct LocalFile {
+    rel: String,
+    path: PathBuf,
+    sha1: String,
+    sha512: String,
+    size: u64,
+}
+
+/// Mods, resource packs and shaders that are switched on, with their hashes.
+fn collect_content(game: &Path) -> Result<Vec<LocalFile>> {
+    let mut out = Vec::new();
+    for (folder, ext) in [("mods", ".jar"), ("resourcepacks", ".zip"), ("shaderpacks", ".zip")] {
+        let Ok(entries) = std::fs::read_dir(game.join(folder)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !name.ends_with(ext) || !entry.path().is_file() {
+                continue;
+            }
+            let bytes = std::fs::read(entry.path())?;
+            out.push(LocalFile {
+                rel: format!("{folder}/{name}"),
+                path: entry.path(),
+                sha1: hex::encode(Sha1::digest(&bytes)),
+                sha512: hex::encode(Sha512::digest(&bytes)),
+                size: bytes.len() as u64,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// `config/` and `options.txt` go into the pack as overrides.
+fn collect_extra(game: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_extra(game, &path, out);
+        } else if let Ok(rel) = path.strip_prefix(game) {
+            out.push((format!("overrides/{}", rel.to_string_lossy().replace('\\', "/")), path.clone()));
+        }
+    }
+}
+
+/// Writes the instance as a `.mrpack`. Content known to Modrinth is linked (small file, always the right
+/// version); everything else is copied into the pack. Needs internet for the lookup.
+pub async fn export_mrpack(
+    client: &reqwest::Client,
+    dirs: &Dirs,
+    inst: &Instance,
+    dest: &Path,
+) -> Result<ExportSummary> {
+    let game = inst.game_dir(dirs);
+    let (locals, extra) = {
+        let game = game.clone();
+        tokio::task::spawn_blocking(move || -> Result<(Vec<LocalFile>, Vec<(String, PathBuf)>)> {
+            let locals = collect_content(&game)?;
+            let mut extra = Vec::new();
+            collect_extra(&game, &game.join("config"), &mut extra);
+            if game.join("options.txt").is_file() {
+                extra.push(("overrides/options.txt".to_string(), game.join("options.txt")));
+            }
+            Ok((locals, extra))
+        })
+        .await??
+    };
+
+    let hashes: Vec<String> = locals.iter().map(|l| l.sha1.clone()).collect();
+    let found = modrinth::versions_by_hash(client, &hashes)
+        .await
+        .context("could not look the files up on Modrinth (no internet?)")?;
+
+    let mut files = Vec::new();
+    let mut overrides = extra;
+    let mut linked = 0;
+    for l in &locals {
+        let url = found
+            .get(&l.sha1)
+            .and_then(|v| v.files.iter().find(|f| f.hashes.sha1.as_deref() == Some(l.sha1.as_str())))
+            .map(|f| f.url.clone());
+        match url {
+            Some(url) => {
+                linked += 1;
+                files.push(serde_json::json!({
+                    "path": l.rel,
+                    "hashes": { "sha1": l.sha1, "sha512": l.sha512 },
+                    "env": { "client": "required", "server": "required" },
+                    "downloads": [url],
+                    "fileSize": l.size
+                }));
+            }
+            None => overrides.push((format!("overrides/{}", l.rel), l.path.clone())),
+        }
+    }
+
+    let mut dependencies = serde_json::Map::new();
+    dependencies.insert("minecraft".into(), inst.mc_version.clone().into());
+    if inst.loader == Loader::Fabric {
+        let loader = match &inst.loader_version {
+            Some(v) => v.clone(),
+            None => crate::fabric::latest_loader(client, &inst.mc_version).await?,
+        };
+        dependencies.insert("fabric-loader".into(), loader.into());
+    }
+    let index = serde_json::json!({
+        "formatVersion": 1,
+        "game": "minecraft",
+        "versionId": "1.0.0",
+        "name": inst.name,
+        "summary": format!("Exported from Nyx ({})", inst.name),
+        "files": files,
+        "dependencies": dependencies,
+    });
+
+    let included = overrides.len();
+    let dest = dest.to_path_buf();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&dest)?);
+        let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file("modrinth.index.json", options)?;
+        zip.write_all(&serde_json::to_vec_pretty(&index)?)?;
+        for (name, path) in overrides {
+            zip.start_file(name, options)?;
+            std::io::copy(&mut std::fs::File::open(path)?, &mut zip)?;
+        }
+        zip.finish()?;
+        Ok(())
+    })
+    .await??;
+
+    Ok(ExportSummary { linked, included })
 }

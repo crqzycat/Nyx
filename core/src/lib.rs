@@ -3,6 +3,7 @@
 pub mod auth;
 pub mod download;
 pub mod fabric;
+pub mod files;
 pub mod install;
 pub mod instance;
 pub mod java;
@@ -13,11 +14,13 @@ pub mod modpack;
 pub mod mods;
 pub mod paths;
 pub mod rules;
+pub mod settings;
 pub mod version;
 
 /// Shared HTTP client with a Nyx user agent.
 pub fn http_client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(8))
         .user_agent(concat!("crqzycat/Nyx/", env!("CARGO_PKG_VERSION")))
         .build()
 }

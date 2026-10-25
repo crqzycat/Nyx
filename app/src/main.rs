@@ -4,11 +4,13 @@ use nyx_core::{
     auth::{ensure_account, Account},
     fabric, http_client,
     instance::{launch_instance, Auth, Instance, Loader},
-    manifest::fetch_manifest,
+    files::{self, FileEntry, WorldInfo},
+    manifest::fetch_manifest_cached,
     modpack,
     modrinth::{self, SearchHit},
     mods::{self, InstalledMod, Kind, ModEntry, UpdateInfo, VersionInfo},
     paths::Dirs,
+    settings::Settings,
 };
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -30,11 +32,22 @@ struct AppState {
 }
 
 fn err(e: impl std::fmt::Display) -> String {
-    format!("{e:#}")
+    let msg = format!("{e:#}");
+    if msg.contains("error sending request") || msg.contains("dns error") {
+        format!("{msg}\nNo internet connection?")
+    } else {
+        msg
+    }
 }
 
-fn client_id() -> Result<String, String> {
-    std::env::var("NYX_CLIENT_ID").map_err(|_| "NYX_CLIENT_ID is not set".to_string())
+/// The Azure client ID from the settings, or from the `NYX_CLIENT_ID` environment variable.
+async fn client_id(dirs: &Dirs) -> Result<String, String> {
+    let settings = Settings::load(dirs).await;
+    if let Some(id) = settings.client_id.filter(|id| !id.trim().is_empty()) {
+        return Ok(id);
+    }
+    std::env::var("NYX_CLIENT_ID")
+        .map_err(|_| "No Azure client ID yet. Enter it in Settings > Account.".to_string())
 }
 
 #[tauri::command]
@@ -72,7 +85,7 @@ async fn release_versions(
     state: State<'_, AppState>,
     loader: String,
 ) -> Result<Vec<String>, String> {
-    let manifest = fetch_manifest(&state.client).await.map_err(err)?;
+    let manifest = fetch_manifest_cached(&state.client, &state.dirs).await.map_err(err)?;
     // For Fabric only offer versions it actually supports
     let supported = if loader == "fabric" {
         Some(fabric::supported_game_versions(&state.client).await.map_err(err)?)
@@ -343,6 +356,201 @@ async fn install_modpack(
     .map_err(err)
 }
 
+#[tauri::command]
+async fn get_settings(state: State<'_, AppState>) -> Result<Settings, String> {
+    Ok(Settings::load(&state.dirs).await)
+}
+
+#[tauri::command]
+async fn save_settings(
+    state: State<'_, AppState>,
+    default_min_mem_mb: u32,
+    default_max_mem_mb: u32,
+    java_path: Option<String>,
+) -> Result<Settings, String> {
+    if default_min_mem_mb < 256 || default_max_mem_mb < default_min_mem_mb || default_max_mem_mb > 65536 {
+        return Err("Memory: min must be at least 256 MB, not above max, and max at most 65536 MB".into());
+    }
+    let java_path = java_path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    if let Some(p) = &java_path {
+        if nyx_core::java::java_major(std::path::Path::new(p)).await.is_none() {
+            return Err("This is not a working Java executable".into());
+        }
+    }
+    let mut settings = Settings::load(&state.dirs).await;
+    settings.default_min_mem_mb = default_min_mem_mb;
+    settings.default_max_mem_mb = default_max_mem_mb;
+    settings.java_path = java_path;
+    settings.save(&state.dirs).await.map_err(err)?;
+    Ok(settings)
+}
+
+#[tauri::command]
+async fn duplicate_instance(state: State<'_, AppState>, id: String) -> Result<Instance, String> {
+    if state.active.lock().await.contains(&id) {
+        return Err("Stop the instance before duplicating it".into());
+    }
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    instance.duplicate(&state.dirs).await.map_err(err)
+}
+
+#[tauri::command]
+async fn loader_versions(state: State<'_, AppState>, mc_version: String) -> Result<Vec<String>, String> {
+    fabric::loader_versions(&state.client, &mc_version).await.map_err(err)
+}
+
+#[tauri::command]
+async fn change_installation(
+    state: State<'_, AppState>,
+    id: String,
+    mc_version: String,
+    loader: String,
+    loader_version: Option<String>,
+) -> Result<Instance, String> {
+    if state.active.lock().await.contains(&id) {
+        return Err("Stop the instance before changing it".into());
+    }
+    let loader = if loader == "fabric" { Loader::Fabric } else { Loader::Vanilla };
+    let manifest = fetch_manifest_cached(&state.client, &state.dirs).await.map_err(err)?;
+    if manifest.find(&mc_version).is_none() {
+        return Err(format!("unknown Minecraft version {mc_version}"));
+    }
+    if loader == Loader::Fabric {
+        let supported = fabric::supported_game_versions(&state.client).await.map_err(err)?;
+        if !supported.contains(&mc_version) {
+            return Err(format!("Fabric does not support Minecraft {mc_version}"));
+        }
+    }
+    let mut instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    instance
+        .change_installation(&state.dirs, mc_version, loader, loader_version)
+        .await
+        .map_err(err)?;
+    Ok(instance)
+}
+
+/// Custom icons of all instances as data URLs, by instance id.
+#[tauri::command]
+async fn get_icons(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
+    let mut out = HashMap::new();
+    for instance in Instance::list(&state.dirs).await.map_err(err)? {
+        if let Some(url) = instance.icon_data_url(&state.dirs).await {
+            out.insert(instance.id.clone(), url);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+async fn set_icon(state: State<'_, AppState>, id: String, path: String) -> Result<String, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    instance.set_icon(&state.dirs, std::path::Path::new(&path)).await.map_err(err)
+}
+
+#[tauri::command]
+async fn clear_icon(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    instance.clear_icon(&state.dirs).await.map_err(err)
+}
+
+#[tauri::command]
+async fn list_world_infos(state: State<'_, AppState>, id: String) -> Result<Vec<WorldInfo>, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    files::list_world_infos(&state.dirs, &instance).await.map_err(err)
+}
+
+#[tauri::command]
+async fn open_world_folder(state: State<'_, AppState>, id: String, folder: String) -> Result<(), String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    let dir = files::world_dir(&state.dirs, &instance, &folder).await.map_err(err)?;
+    files::reveal(&dir).map_err(err)
+}
+
+#[tauri::command]
+async fn list_files(state: State<'_, AppState>, id: String, rel: String) -> Result<Vec<FileEntry>, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    files::list_dir(&state.dirs, &instance, &rel).await.map_err(err)
+}
+
+#[tauri::command]
+async fn delete_file(state: State<'_, AppState>, id: String, rel: String) -> Result<(), String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    files::delete_path(&state.dirs, &instance, &rel).await.map_err(err)
+}
+
+#[tauri::command]
+async fn open_path(state: State<'_, AppState>, id: String, rel: String) -> Result<(), String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    let path = files::resolve(&state.dirs, &instance, &rel).map_err(err)?;
+    if rel.is_empty() {
+        std::fs::create_dir_all(&path).map_err(err)?;
+    }
+    files::reveal(&path).map_err(err)
+}
+
+#[tauri::command]
+async fn add_files(
+    state: State<'_, AppState>,
+    id: String,
+    rel: String,
+    paths: Vec<String>,
+) -> Result<usize, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    files::add_files(&state.dirs, &instance, &rel, &paths).await.map_err(err)
+}
+
+#[tauri::command]
+async fn export_mrpack(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> Result<modpack::ExportSummary, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    modpack::export_mrpack(&state.client, &state.dirs, &instance, std::path::Path::new(&path))
+        .await
+        .map_err(err)
+}
+
+/// The Azure client ID shown in the settings (empty if none was entered).
+#[tauri::command]
+async fn get_client_id(state: State<'_, AppState>) -> Result<String, String> {
+    Ok(Settings::load(&state.dirs).await.client_id.unwrap_or_default())
+}
+
+#[tauri::command]
+async fn save_client_id(state: State<'_, AppState>, client_id: String) -> Result<(), String> {
+    let id = client_id.trim().to_string();
+    let valid = id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    if !id.is_empty() && !valid {
+        return Err("A client ID looks like 00000000-0000-0000-0000-000000000000".into());
+    }
+    let mut settings = Settings::load(&state.dirs).await;
+    settings.client_id = if id.is_empty() { None } else { Some(id) };
+    settings.save(&state.dirs).await.map_err(err)
+}
+
+/// Opens the Microsoft login page in the browser. Only Microsoft addresses are allowed.
+#[tauri::command]
+fn open_url(url: String) -> Result<(), String> {
+    const ALLOWED: [&str; 3] = [
+        "https://www.microsoft.com/",
+        "https://microsoft.com/",
+        "https://login.microsoftonline.com/",
+    ];
+    if !ALLOWED.iter().any(|p| url.starts_with(p)) || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("This address is not allowed".into());
+    }
+    let opener = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener).arg(&url).spawn().map_err(err)?;
+    Ok(())
+}
+
 /// Name of the saved Microsoft account, if there is one.
 #[tauri::command]
 async fn account(state: State<'_, AppState>) -> Result<Option<String>, String> {
@@ -352,7 +560,7 @@ async fn account(state: State<'_, AppState>) -> Result<Option<String>, String> {
 
 #[tauri::command]
 async fn login(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
-    let acc = ensure_account(&state.client, &client_id()?, &state.dirs.account_file(), |dc| {
+    let acc = ensure_account(&state.client, &client_id(&state.dirs).await?, &state.dirs.account_file(), |dc| {
         let _ = app.emit(
             "login-code",
             json!({ "url": dc.verification_uri, "code": dc.user_code }),
@@ -378,11 +586,15 @@ async fn prepare_play(
     client: &reqwest::Client,
     id: &str,
     online: bool,
+    world: Option<&str>,
 ) -> Result<(Instance, Option<Account>), String> {
     let instance = Instance::load(dirs, id).await.map_err(err)?;
+    if let Some(w) = world {
+        files::world_dir(dirs, &instance, w).await.map_err(err)?;
+    }
     let account = if online {
         let login_app = app.clone();
-        let acc = ensure_account(client, &client_id()?, &dirs.account_file(), move |dc| {
+        let acc = ensure_account(client, &client_id(dirs).await?, &dirs.account_file(), move |dc| {
             let _ = login_app.emit(
                 "login-code",
                 json!({ "url": dc.verification_uri, "code": dc.user_code }),
@@ -407,13 +619,14 @@ async fn play(
     id: String,
     player: String,
     online: bool,
+    world: Option<String>,
 ) -> Result<(), String> {
     if !state.active.lock().await.insert(id.clone()) {
         return Err("This instance is already running".into());
     }
     let dirs = state.dirs.clone();
     let client = state.client.clone();
-    let (mut instance, account) = match prepare_play(&app, &dirs, &client, &id, online).await {
+    let (mut instance, account) = match prepare_play(&app, &dirs, &client, &id, online, world.as_deref()).await {
         Ok(v) => v,
         Err(e) => {
             state.active.lock().await.remove(&id);
@@ -432,7 +645,7 @@ async fn play(
         let progress_id = id.clone();
         let result = {
             let _install = state.install_lock.lock().await;
-            launch_instance(&client, &dirs, &mut instance, auth, move |done, total| {
+            launch_instance(&client, &dirs, &mut instance, auth, world.as_deref(), move |done, total| {
                 let _ = progress_app.emit(
                     "progress",
                     json!({ "id": progress_id, "done": done, "total": total }),
@@ -446,10 +659,12 @@ async fn play(
                 state.running.lock().await.insert(id.clone(), stop_tx);
                 let _ = app.emit("status", json!({ "id": id, "state": "running" }));
                 let started = std::time::Instant::now();
-                tokio::select! {
-                    _ = child.wait() => {}
-                    _ = stop_rx => { let _ = child.kill().await; }
-                }
+                let outcome = tokio::select! {
+                    r = child.wait() => r.ok(),
+                    _ = stop_rx => { let _ = child.kill().await; None }
+                };
+                let crashed = outcome.is_some_and(|s| !s.success());
+                let code = outcome.and_then(|s| s.code());
                 // Playtime. Reload first so settings changed in the meantime are not overwritten.
                 if let Ok(mut fresh) = Instance::load(&dirs, &id).await {
                     fresh.played_secs += started.elapsed().as_secs();
@@ -461,7 +676,10 @@ async fn play(
                 }
                 state.running.lock().await.remove(&id);
                 state.active.lock().await.remove(&id);
-                let _ = app.emit("status", json!({ "id": id, "state": "exited" }));
+                let _ = app.emit(
+                    "status",
+                    json!({ "id": id, "state": "exited", "crashed": crashed, "code": code }),
+                );
             }
             Err(e) => {
                 state.active.lock().await.remove(&id);
@@ -512,7 +730,25 @@ fn main() {
             list_worlds,
             search_modpacks,
             import_modpack,
-            install_modpack
+            install_modpack,
+            get_settings,
+            get_client_id,
+            save_client_id,
+            open_url,
+            save_settings,
+            duplicate_instance,
+            loader_versions,
+            change_installation,
+            get_icons,
+            set_icon,
+            clear_icon,
+            list_world_infos,
+            open_world_folder,
+            list_files,
+            delete_file,
+            open_path,
+            add_files,
+            export_mrpack
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nyx");

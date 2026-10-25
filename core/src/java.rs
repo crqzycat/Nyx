@@ -30,7 +30,8 @@ fn parse_major(text: &str) -> Option<u32> {
     }
 }
 
-async fn java_major(path: &Path) -> Option<u32> {
+/// Major version of the Java at `path`, or `None` if it does not run.
+pub async fn java_major(path: &Path) -> Option<u32> {
     let out = Command::new(path).arg("-version").output().await.ok()?;
     let mut text = String::from_utf8_lossy(&out.stderr).into_owned();
     text.push_str(&String::from_utf8_lossy(&out.stdout));

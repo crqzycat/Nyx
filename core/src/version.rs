@@ -127,3 +127,25 @@ impl VersionJson {
         self.inherits_from.as_deref().unwrap_or(&self.id)
     }
 }
+
+/// Loads a version by id. Uses the cached JSON when there is one, so no internet is needed
+/// for a version that was downloaded before.
+pub async fn load_version_by_id(
+    client: &reqwest::Client,
+    dirs: &Dirs,
+    id: &str,
+) -> anyhow::Result<VersionJson> {
+    use anyhow::Context;
+    if let Ok(bytes) = tokio::fs::read(dirs.version_json(id)).await {
+        if let Ok(v) = serde_json::from_slice::<VersionJson>(&bytes) {
+            return Ok(v);
+        }
+    }
+    let manifest = crate::manifest::fetch_manifest_cached(client, dirs)
+        .await
+        .context("could not load the list of Minecraft versions")?;
+    let entry = manifest
+        .find(id)
+        .with_context(|| format!("unknown Minecraft version {id}"))?;
+    load_version(client, dirs, entry).await
+}

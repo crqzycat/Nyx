@@ -38,6 +38,19 @@ pub async fn latest_loader(client: &reqwest::Client, mc: &str) -> Result<String>
         .with_context(|| format!("Fabric does not support Minecraft {mc}"))
 }
 
+/// All Fabric loader versions for a Minecraft version, stable ones first (newest first).
+pub async fn loader_versions(client: &reqwest::Client, mc: &str) -> Result<Vec<String>> {
+    let list: Vec<LoaderEntry> = client
+        .get(format!("{META}/{mc}"))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let (stable, other): (Vec<_>, Vec<_>) = list.into_iter().partition(|e| e.loader.stable);
+    Ok(stable.into_iter().chain(other).map(|e| e.loader.version).collect())
+}
+
 #[derive(Deserialize)]
 struct GameEntry {
     version: String,

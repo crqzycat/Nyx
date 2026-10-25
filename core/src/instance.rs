@@ -2,9 +2,10 @@
 //!
 //! Layout: `<root>/instances/<id>/instance.json` and `<root>/instances/<id>/game/` (the game directory).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::Account;
@@ -12,10 +13,10 @@ use crate::fabric;
 use crate::install::install_version;
 use crate::java::ensure_java;
 use crate::launch::{prepare_launch, spawn_game, LaunchOptions};
-use crate::manifest::fetch_manifest;
 use crate::paths::Dirs;
 use crate::rules::Os;
-use crate::version::load_version;
+use crate::settings::Settings;
+use crate::version::load_version_by_id;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -96,20 +97,105 @@ impl Instance {
             id = format!("{base}-{n}");
             n += 1;
         }
+        let settings = Settings::load(dirs).await;
         let instance = Instance {
             id,
             name: name.to_string(),
             mc_version: mc_version.to_string(),
             loader,
             loader_version: None,
-            min_mem_mb: default_min(),
-            max_mem_mb: default_max(),
+            min_mem_mb: settings.default_min_mem_mb,
+            max_mem_mb: settings.default_max_mem_mb,
             extra_jvm_args: Vec::new(),
             played_secs: 0,
             last_played: None,
         };
         instance.save(dirs).await?;
         Ok(instance)
+    }
+
+    /// Copies the whole instance (worlds, mods, settings) under a new name.
+    pub async fn duplicate(&self, dirs: &Dirs) -> Result<Instance> {
+        let name: String = format!("{} (copy)", self.name).chars().take(40).collect();
+        let base = slugify(&name);
+        let mut id = base.clone();
+        let mut n = 2;
+        while tokio::fs::try_exists(dirs.instance_dir(&id)).await? {
+            id = format!("{base}-{n}");
+            n += 1;
+        }
+        let mut copy = self.clone();
+        copy.id = id;
+        copy.name = name;
+        copy.played_secs = 0;
+        copy.last_played = None;
+
+        let src = dirs.instance_dir(&self.id);
+        let dst = dirs.instance_dir(&copy.id);
+        let result = tokio::task::spawn_blocking(move || copy_dir_all(&src, &dst)).await?;
+        if let Err(e) = result {
+            let _ = tokio::fs::remove_dir_all(dirs.instance_dir(&copy.id)).await;
+            return Err(e);
+        }
+        copy.save(dirs).await?;
+        Ok(copy)
+    }
+
+    /// Switches Minecraft version and/or loader. Mods are left alone.
+    /// For Fabric an empty loader version means "newest one at the next launch".
+    pub async fn change_installation(
+        &mut self,
+        dirs: &Dirs,
+        mc_version: String,
+        loader: Loader,
+        loader_version: Option<String>,
+    ) -> Result<()> {
+        self.mc_version = mc_version;
+        self.loader = loader;
+        self.loader_version = if loader == Loader::Fabric { loader_version } else { None };
+        self.save(dirs).await
+    }
+
+    async fn icon_path(&self, dirs: &Dirs) -> Option<PathBuf> {
+        for ext in ICON_EXTS {
+            let p = dirs.instance_dir(&self.id).join(format!("icon.{ext}"));
+            if tokio::fs::try_exists(&p).await.unwrap_or(false) {
+                return Some(p);
+            }
+        }
+        None
+    }
+
+    /// The custom icon as a `data:` URL, if the instance has one.
+    pub async fn icon_data_url(&self, dirs: &Dirs) -> Option<String> {
+        let path = self.icon_path(dirs).await?;
+        let bytes = tokio::fs::read(&path).await.ok()?;
+        let ext = path.extension()?.to_str()?;
+        Some(data_url(mime_for(ext), &bytes))
+    }
+
+    /// Copies an image (png, jpg, webp or gif, at most 512 KB) in as the instance icon.
+    pub async fn set_icon(&self, dirs: &Dirs, source: &Path) -> Result<String> {
+        let ext = source
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_lowercase)
+            .filter(|e| ICON_EXTS.contains(&e.as_str()))
+            .context("please pick a png, jpg, webp or gif image")?;
+        if tokio::fs::metadata(source).await?.len() > 512 * 1024 {
+            bail!("please pick an image up to 512 KB");
+        }
+        self.clear_icon(dirs).await?;
+        let dest = dirs.instance_dir(&self.id).join(format!("icon.{ext}"));
+        tokio::fs::copy(source, &dest).await?;
+        Ok(data_url(mime_for(&ext), &tokio::fs::read(&dest).await?))
+    }
+
+    pub async fn clear_icon(&self, dirs: &Dirs) -> Result<()> {
+        while let Some(p) = self.icon_path(dirs).await {
+            tokio::fs::remove_file(p).await?;
+        }
+        Ok(())
     }
 
     pub fn game_dir(&self, dirs: &Dirs) -> PathBuf {
@@ -167,14 +253,12 @@ pub async fn launch_instance(
     dirs: &Dirs,
     instance: &mut Instance,
     auth: Auth<'_>,
+    quick_play_world: Option<&str>,
     on_progress: impl FnMut(usize, usize),
 ) -> Result<tokio::process::Child> {
     let os = Os::current();
-    let manifest = fetch_manifest(client).await?;
-    let entry = manifest
-        .find(&instance.mc_version)
-        .with_context(|| format!("unknown Minecraft version {}", instance.mc_version))?;
-    let vanilla = load_version(client, dirs, entry).await?;
+    // No internet needed once the version was downloaded
+    let vanilla = load_version_by_id(client, dirs, &instance.mc_version).await?;
 
     let version = match instance.loader {
         Loader::Vanilla => vanilla,
@@ -195,7 +279,21 @@ pub async fn launch_instance(
     let installed = install_version(client, dirs, &version, &os, on_progress).await?;
 
     let major = version.java_version.as_ref().map(|j| j.major_version).unwrap_or(8);
-    let java = ensure_java(client, dirs, major, &os).await?;
+    let settings = Settings::load(dirs).await;
+    let java = match settings.java_path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+        Some(p) => {
+            let path = PathBuf::from(p);
+            match crate::java::java_major(&path).await {
+                Some(found) if found >= major => path,
+                Some(found) => bail!(
+                    "The Java from your settings is version {found}, but Minecraft {} needs Java {major} or newer",
+                    instance.mc_version
+                ),
+                None => bail!("The Java from your settings does not work: {p}"),
+            }
+        }
+        None => ensure_java(client, dirs, major, &os).await?,
+    };
 
     let game_dir = instance.game_dir(dirs);
     let mut opts = match auth {
@@ -205,7 +303,40 @@ pub async fn launch_instance(
     opts.min_mem_mb = instance.min_mem_mb;
     opts.max_mem_mb = instance.max_mem_mb;
     opts.extra_jvm_args = instance.extra_jvm_args.clone();
+    if let Some(world) = quick_play_world {
+        opts.extra_game_args = vec!["--quickPlaySingleplayer".to_string(), world.to_string()];
+    }
 
     let cmd = prepare_launch(&version, &installed, dirs, &opts, &os).await?;
     spawn_game(&cmd)
+}
+
+const ICON_EXTS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "gif"];
+
+fn mime_for(ext: &str) -> &'static str {
+    match ext {
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => "image/png",
+    }
+}
+
+/// `data:` URL for showing a small image in the UI.
+pub fn data_url(mime: &str, bytes: &[u8]) -> String {
+    format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let to = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_all(&entry.path(), &to)?;
+        } else {
+            std::fs::copy(entry.path(), &to)?;
+        }
+    }
+    Ok(())
 }
