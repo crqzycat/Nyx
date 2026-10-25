@@ -8,7 +8,7 @@
 pub const CLIENT_ID: &str = "";
 
 pub fn built_in_client_id() -> Option<&'static str> {
-    option_env!("NYX_CLIENT_ID")
+    option_env!("6bca8bcc-4ce6-4bed-95a2-37ab7dbe7cbb")
         .filter(|s| !s.trim().is_empty())
         .or(Some(CLIENT_ID).filter(|s| !s.trim().is_empty()))
 }
