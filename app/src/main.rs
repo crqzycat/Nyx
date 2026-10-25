@@ -42,12 +42,16 @@ fn err(e: impl std::fmt::Display) -> String {
 
 /// The Azure client ID from the settings, or from the `NYX_CLIENT_ID` environment variable.
 async fn client_id(dirs: &Dirs) -> Result<String, String> {
-    let settings = Settings::load(dirs).await;
-    if let Some(id) = settings.client_id.filter(|id| !id.trim().is_empty()) {
+    // 1. a custom ID from the settings (advanced), 2. the ID built into this release, 3. the environment
+    if let Some(id) = Settings::load(dirs).await.client_id.filter(|id| !id.trim().is_empty()) {
         return Ok(id);
     }
-    std::env::var("NYX_CLIENT_ID")
-        .map_err(|_| "No Azure client ID yet. Enter it in Settings > Account.".to_string())
+    if let Some(id) = nyx_core::config::built_in_client_id() {
+        return Ok(id.to_string());
+    }
+    std::env::var("NYX_CLIENT_ID").map_err(|_| {
+        "This build has no Microsoft client ID. Developers: set CLIENT_ID in core/src/config.rs or enter one under Settings > General > Advanced.".to_string()
+    })
 }
 
 #[tauri::command]
@@ -511,10 +515,11 @@ async fn export_mrpack(
         .map_err(err)
 }
 
-/// The Azure client ID shown in the settings (empty if none was entered).
+/// Whether this build has a client ID, and the custom one from the settings (empty if none).
 #[tauri::command]
-async fn get_client_id(state: State<'_, AppState>) -> Result<String, String> {
-    Ok(Settings::load(&state.dirs).await.client_id.unwrap_or_default())
+async fn get_client_info(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let custom = Settings::load(&state.dirs).await.client_id.unwrap_or_default();
+    Ok(json!({ "built_in": nyx_core::config::built_in_client_id().is_some(), "custom": custom }))
 }
 
 #[tauri::command]
@@ -732,7 +737,7 @@ fn main() {
             import_modpack,
             install_modpack,
             get_settings,
-            get_client_id,
+            get_client_info,
             save_client_id,
             open_url,
             save_settings,

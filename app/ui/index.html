@@ -290,8 +290,8 @@
         <h3>Account</h3>
         <div id="account"></div>
         <label class="check"><span class="switch"><input type="checkbox" id="online"><span class="slider"></span></span> Play online with this account</label>
-        <label>Azure client ID <input id="clientId" placeholder="00000000-0000-0000-0000-000000000000"></label>
-        <div class="actions"><button id="saveClientId">Save ID</button><button id="login">Microsoft login</button></div>
+        <div class="note" id="loginNote" style="display:none"></div>
+        <div class="actions"><button id="login">Microsoft login</button></div>
       </div>
       <div class="panel">
         <h3>Offline</h3>
@@ -311,6 +311,12 @@
           <div class="note">Leave this empty and Nyx finds or downloads the right Java for each Minecraft version.</div>
           <label>Java executable <input id="gJava" placeholder="C:\Program Files\Java\jdk-21\bin\java.exe"></label>
           <div><button id="gJavaBrowse">Browse…</button></div>
+        </div>
+        <div class="panel">
+          <h3>Advanced</h3>
+          <div class="note">Nyx brings its own Microsoft login. Only enter an ID here to use your own Azure app instead.</div>
+          <label>Azure client ID <input id="clientId" placeholder="00000000-0000-0000-0000-000000000000"></label>
+          <div><button id="saveClientId">Save ID</button></div>
         </div>
         <button class="primary" id="gSave">Save</button>
       </div>
@@ -815,12 +821,19 @@ $('#loginOpen').onclick = () => invoke('open_url', { url: loginInfo.url }).catch
 $('#loginCopy').onclick = () => navigator.clipboard.writeText(loginInfo.code).then(() => setStatus('Code copied'));
 
 async function loadClientId() {
-  try { $('#clientId').value = await invoke('get_client_id'); } catch (e) { /* ignore */ }
+  try {
+    const info = await invoke('get_client_info');
+    $('#clientId').value = info.custom;
+    const note = $('#loginNote');
+    note.textContent = 'This build has no Microsoft client ID. Developers: set CLIENT_ID in core/src/config.rs or enter one under General > Advanced.';
+    note.style.display = info.built_in || info.custom ? 'none' : 'block';
+  } catch (e) { /* ignore */ }
 }
 $('#saveClientId').onclick = async () => {
   try {
     await invoke('save_client_id', { clientId: $('#clientId').value });
     setStatus('Client ID saved');
+    loadClientId();
   } catch (e) { setStatus(String(e), true); }
 };
 

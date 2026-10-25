@@ -10,6 +10,7 @@ use serde_json::json;
 const DEVICE_CODE_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode";
 const TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
 const SCOPE: &str = "XboxLive.signin offline_access";
+const REFRESH_TOKEN_KEY: &str = "ms-refresh-token";
 
 fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -61,7 +62,17 @@ impl Account {
 
     pub async fn load(path: &Path) -> Result<Option<Account>> {
         match tokio::fs::read(path).await {
-            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+            Ok(bytes) => {
+                let mut account: Account = serde_json::from_slice(&bytes)?;
+                if account.ms_refresh_token.is_empty() {
+                    // the refresh token lives in the credential store
+                    match crate::secret_store::get(REFRESH_TOKEN_KEY) {
+                        Some(token) => account.ms_refresh_token = token,
+                        None => return Ok(None),
+                    }
+                }
+                Ok(Some(account))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         }
@@ -71,7 +82,12 @@ impl Account {
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent).await?;
         }
-        tokio::fs::write(path, serde_json::to_vec_pretty(self)?).await?;
+        // The refresh token is the one long-lived secret: keep it out of the file if we can
+        let mut to_write = self.clone();
+        if crate::secret_store::set(REFRESH_TOKEN_KEY, &self.ms_refresh_token).is_ok() {
+            to_write.ms_refresh_token = String::new();
+        }
+        tokio::fs::write(path, serde_json::to_vec_pretty(&to_write)?).await?;
         Ok(())
     }
 }
