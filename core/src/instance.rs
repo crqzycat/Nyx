@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::auth::Account;
 use crate::fabric;
+use crate::forge::{self, Flavor};
+use crate::loaders;
 use crate::install::install_version;
 use crate::java::ensure_java;
 use crate::launch::{prepare_launch, spawn_game, LaunchOptions};
@@ -23,6 +25,47 @@ use crate::version::load_version_by_id;
 pub enum Loader {
     Vanilla,
     Fabric,
+    Quilt,
+    Forge,
+    NeoForge,
+}
+
+impl Loader {
+    pub fn parse(s: &str) -> Loader {
+        match s {
+            "fabric" => Loader::Fabric,
+            "quilt" => Loader::Quilt,
+            "forge" => Loader::Forge,
+            "neoforge" => Loader::NeoForge,
+            _ => Loader::Vanilla,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Loader::Vanilla => "Vanilla",
+            Loader::Fabric => "Fabric",
+            Loader::Quilt => "Quilt",
+            Loader::Forge => "Forge",
+            Loader::NeoForge => "NeoForge",
+        }
+    }
+
+    /// Forge and NeoForge are installed by running their installer.
+    pub fn uses_installer(self) -> bool {
+        matches!(self, Loader::Forge | Loader::NeoForge)
+    }
+
+    /// The loader names Modrinth uses for mods. Quilt can load Fabric mods as well.
+    pub fn modrinth_loaders(self) -> Option<&'static [&'static str]> {
+        match self {
+            Loader::Vanilla => None,
+            Loader::Fabric => Some(&["fabric"]),
+            Loader::Quilt => Some(&["quilt", "fabric"]),
+            Loader::Forge => Some(&["forge"]),
+            Loader::NeoForge => Some(&["neoforge"]),
+        }
+    }
 }
 
 fn default_min() -> u32 {
@@ -152,7 +195,7 @@ impl Instance {
     ) -> Result<()> {
         self.mc_version = mc_version;
         self.loader = loader;
-        self.loader_version = if loader == Loader::Fabric { loader_version } else { None };
+        self.loader_version = if loader == Loader::Vanilla { None } else { loader_version };
         self.save(dirs).await
     }
 
@@ -247,6 +290,18 @@ impl Instance {
     }
 }
 
+/// The loader version of an instance. Chosen on the first launch and then kept, so loader updates never
+/// happen silently.
+async fn pinned_loader_version(client: &reqwest::Client, dirs: &Dirs, instance: &mut Instance) -> Result<String> {
+    if let Some(v) = &instance.loader_version {
+        return Ok(v.clone());
+    }
+    let v = loaders::latest_loader(client, instance.loader, &instance.mc_version).await?;
+    instance.loader_version = Some(v.clone());
+    instance.save(dirs).await?;
+    Ok(v)
+}
+
 /// Installs everything the instance needs (version, loader, libraries, assets, Java) and starts it.
 pub async fn launch_instance(
     client: &reqwest::Client,
@@ -254,31 +309,13 @@ pub async fn launch_instance(
     instance: &mut Instance,
     auth: Auth<'_>,
     quick_play_world: Option<&str>,
-    on_progress: impl FnMut(usize, usize),
+    mut on_progress: impl FnMut(usize, usize),
 ) -> Result<tokio::process::Child> {
     let os = Os::current();
     // No internet needed once the version was downloaded
     let vanilla = load_version_by_id(client, dirs, &instance.mc_version).await?;
 
-    let version = match instance.loader {
-        Loader::Vanilla => vanilla,
-        Loader::Fabric => {
-            let loader_version = match &instance.loader_version {
-                Some(v) => v.clone(),
-                None => {
-                    let v = fabric::latest_loader(client, &instance.mc_version).await?;
-                    instance.loader_version = Some(v.clone());
-                    instance.save(dirs).await?;
-                    v
-                }
-            };
-            fabric::load_fabric_version(client, dirs, &vanilla, &loader_version).await?
-        }
-    };
-
-    let installed = install_version(client, dirs, &version, &os, on_progress).await?;
-
-    let major = version.java_version.as_ref().map(|j| j.major_version).unwrap_or(8);
+    let major = vanilla.java_version.as_ref().map(|j| j.major_version).unwrap_or(8);
     let settings = Settings::load(dirs).await;
     let java = match settings.java_path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         Some(p) => {
@@ -294,6 +331,37 @@ pub async fn launch_instance(
         }
         None => ensure_java(client, dirs, major, &os).await?,
     };
+
+    let version = match instance.loader {
+        Loader::Vanilla => vanilla,
+        Loader::Fabric | Loader::Quilt => {
+            let meta = if instance.loader == Loader::Quilt { &fabric::QUILT } else { &fabric::FABRIC };
+            let loader_version = pinned_loader_version(client, dirs, instance).await?;
+            fabric::load_version(client, dirs, meta, &vanilla, &loader_version).await?
+        }
+        Loader::Forge | Loader::NeoForge => {
+            // The installer needs the vanilla files (client jar and version JSON)
+            install_version(client, dirs, &vanilla, &os, &mut on_progress).await?;
+            let loader_version = pinned_loader_version(client, dirs, instance).await?;
+            let flavor = if instance.loader == Loader::Forge { Flavor::Forge } else { Flavor::NeoForge };
+            forge::load(client, dirs, flavor, &vanilla, &loader_version, &java, || on_progress(0, 0)).await?
+        }
+    };
+
+    let mut installed = install_version(client, dirs, &version, &os, &mut on_progress).await?;
+
+    if instance.loader.uses_installer() {
+        // Like the official launcher: the game jar sits under the name of the merged version
+        // (Forge's ignore list refers to `${version_name}.jar`).
+        let own = dirs.client_jar(&version.id);
+        if !tokio::fs::try_exists(&own).await? {
+            if let Some(parent) = own.parent() {
+                tokio::fs::create_dir_all(parent).await?;
+            }
+            tokio::fs::copy(&installed.client_jar, &own).await?;
+        }
+        installed.client_jar = own;
+    }
 
     let game_dir = instance.game_dir(dirs);
     let mut opts = match auth {

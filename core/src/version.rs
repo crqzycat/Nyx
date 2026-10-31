@@ -75,8 +75,12 @@ pub struct LibraryDownloads {
 #[derive(Deserialize, Debug, Clone)]
 pub struct Artifact {
     pub path: String,
+    /// Empty for files that the loader installer generates
+    #[serde(default)]
     pub sha1: String,
+    #[serde(default)]
     pub size: u64,
+    #[serde(default)]
     pub url: String,
 }
 

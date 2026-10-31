@@ -15,6 +15,9 @@ use crate::modrinth;
 use crate::mods::{self, Kind};
 use crate::paths::Dirs;
 
+/// Loaders Nyx can install. Modpacks for others are not offered.
+pub const MODPACK_LOADERS: [&str; 4] = ["fabric", "quilt", "forge", "neoforge"];
+
 /// Downloads in a pack may only come from these hosts (Modrinth's modpack rules).
 const ALLOWED_HOSTS: [&str; 4] = [
     "https://cdn.modrinth.com/",
@@ -145,16 +148,15 @@ pub async fn import_mrpack(
         .get("minecraft")
         .context("the pack does not name a Minecraft version")?
         .clone();
-    let (loader, loader_version) = if let Some(v) = index.dependencies.get("fabric-loader") {
-        (Loader::Fabric, Some(v.clone()))
-    } else if ["forge", "neoforge", "quilt-loader"]
-        .iter()
-        .any(|k| index.dependencies.contains_key(*k))
-    {
-        bail!("this pack needs Forge, NeoForge or Quilt, which Nyx does not support yet");
-    } else {
-        (Loader::Vanilla, None)
-    };
+    let (loader, loader_version) = [
+        ("fabric-loader", Loader::Fabric),
+        ("quilt-loader", Loader::Quilt),
+        ("neoforge", Loader::NeoForge),
+        ("forge", Loader::Forge),
+    ]
+    .into_iter()
+    .find_map(|(key, loader)| index.dependencies.get(key).map(|v| (loader, Some(v.clone()))))
+    .unwrap_or((Loader::Vanilla, None));
 
     let name: String = index.name.chars().take(40).collect();
     let mut instance = Instance::create(dirs, &name, &mc, loader).await?;
@@ -177,8 +179,8 @@ pub async fn install_modpack(
     project_id: &str,
     on_progress: impl FnMut(usize, usize),
 ) -> Result<Instance> {
-    let versions = modrinth::project_versions(client, project_id, None, Some(&["fabric"])).await?;
-    let version = modrinth::pick_version(&versions).context("this modpack has no Fabric version")?;
+    let versions = modrinth::project_versions(client, project_id, None, Some(&MODPACK_LOADERS)).await?;
+    let version = modrinth::pick_version(&versions).context("this modpack has no version for a loader Nyx supports")?;
     let file = version
         .files
         .iter()
@@ -316,12 +318,19 @@ pub async fn export_mrpack(
 
     let mut dependencies = serde_json::Map::new();
     dependencies.insert("minecraft".into(), inst.mc_version.clone().into());
-    if inst.loader == Loader::Fabric {
+    let dependency_key = match inst.loader {
+        Loader::Vanilla => None,
+        Loader::Fabric => Some("fabric-loader"),
+        Loader::Quilt => Some("quilt-loader"),
+        Loader::Forge => Some("forge"),
+        Loader::NeoForge => Some("neoforge"),
+    };
+    if let Some(key) = dependency_key {
         let loader = match &inst.loader_version {
             Some(v) => v.clone(),
-            None => crate::fabric::latest_loader(client, &inst.mc_version).await?,
+            None => crate::loaders::latest_loader(client, inst.loader, &inst.mc_version).await?,
         };
-        dependencies.insert("fabric-loader".into(), loader.into());
+        dependencies.insert(key.into(), loader.into());
     }
     let index = serde_json::json!({
         "formatVersion": 1,

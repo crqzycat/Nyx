@@ -1,4 +1,5 @@
-//! Fabric support: loads the loader profile from Fabric's meta API and merges it into the vanilla version.
+//! Fabric and Quilt. Both publish ready-made loader profiles on a meta server,
+//! which are merged into the vanilla version.
 
 use std::collections::HashSet;
 
@@ -7,9 +8,27 @@ use serde::Deserialize;
 
 use crate::download::{download_verified, DownloadTask};
 use crate::paths::Dirs;
-use crate::version::{Arguments, Library, VersionJson};
+use crate::profile::{merge, LoaderProfile};
+use crate::version::VersionJson;
 
-const META: &str = "https://meta.fabricmc.net/v2/versions/loader";
+/// Where a meta server lives.
+pub struct Meta {
+    loader_url: &'static str,
+    game_url: &'static str,
+    id_prefix: &'static str,
+}
+
+pub const FABRIC: Meta = Meta {
+    loader_url: "https://meta.fabricmc.net/v2/versions/loader",
+    game_url: "https://meta.fabricmc.net/v2/versions/game",
+    id_prefix: "fabric-loader",
+};
+
+pub const QUILT: Meta = Meta {
+    loader_url: "https://meta.quiltmc.org/v3/versions/loader",
+    game_url: "https://meta.quiltmc.org/v3/versions/game",
+    id_prefix: "quilt-loader",
+};
 
 #[derive(Deserialize)]
 struct LoaderEntry {
@@ -19,36 +38,37 @@ struct LoaderEntry {
 #[derive(Deserialize)]
 struct LoaderInfo {
     version: String,
-    stable: bool,
+    /// Fabric says it, Quilt does not (there pre-releases have a `-` in the version)
+    #[serde(default)]
+    stable: Option<bool>,
 }
 
-/// Newest stable Fabric loader that supports the given Minecraft version.
-pub async fn latest_loader(client: &reqwest::Client, mc: &str) -> Result<String> {
+impl LoaderInfo {
+    fn is_stable(&self) -> bool {
+        self.stable.unwrap_or_else(|| !self.version.contains('-'))
+    }
+}
+
+/// All loader versions for a Minecraft version, stable ones first (newest first).
+pub async fn loader_versions(client: &reqwest::Client, meta: &Meta, mc: &str) -> Result<Vec<String>> {
     let list: Vec<LoaderEntry> = client
-        .get(format!("{META}/{mc}"))
+        .get(format!("{}/{mc}", meta.loader_url))
         .send()
         .await?
         .error_for_status()?
         .json()
         .await?;
-    list.iter()
-        .find(|e| e.loader.stable)
-        .or(list.first())
-        .map(|e| e.loader.version.clone())
-        .with_context(|| format!("Fabric does not support Minecraft {mc}"))
-}
-
-/// All Fabric loader versions for a Minecraft version, stable ones first (newest first).
-pub async fn loader_versions(client: &reqwest::Client, mc: &str) -> Result<Vec<String>> {
-    let list: Vec<LoaderEntry> = client
-        .get(format!("{META}/{mc}"))
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
-    let (stable, other): (Vec<_>, Vec<_>) = list.into_iter().partition(|e| e.loader.stable);
+    let (stable, other): (Vec<_>, Vec<_>) = list.into_iter().partition(|e| e.loader.is_stable());
     Ok(stable.into_iter().chain(other).map(|e| e.loader.version).collect())
+}
+
+/// Newest stable loader that supports the given Minecraft version.
+pub async fn latest_loader(client: &reqwest::Client, meta: &Meta, mc: &str) -> Result<String> {
+    loader_versions(client, meta, mc)
+        .await?
+        .into_iter()
+        .next()
+        .with_context(|| format!("no loader found for Minecraft {mc}"))
 }
 
 #[derive(Deserialize)]
@@ -56,10 +76,10 @@ struct GameEntry {
     version: String,
 }
 
-/// All Minecraft versions Fabric supports (Fabric starts at 1.14, there is nothing older).
-pub async fn supported_game_versions(client: &reqwest::Client) -> Result<HashSet<String>> {
+/// All Minecraft versions the loader supports.
+pub async fn supported_game_versions(client: &reqwest::Client, meta: &Meta) -> Result<HashSet<String>> {
     let list: Vec<GameEntry> = client
-        .get("https://meta.fabricmc.net/v2/versions/game")
+        .get(meta.game_url)
         .send()
         .await?
         .error_for_status()?
@@ -68,60 +88,27 @@ pub async fn supported_game_versions(client: &reqwest::Client) -> Result<HashSet
     Ok(list.into_iter().map(|g| g.version).collect())
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Profile {
-    id: String,
-    #[serde(rename = "type")]
-    kind: Option<String>,
-    main_class: String,
-    arguments: Option<Arguments>,
-    #[serde(default)]
-    libraries: Vec<Library>,
-}
-
-/// Returns the vanilla version with the Fabric loader merged in.
+/// Returns the vanilla version with the loader merged in.
 /// Pass the result to `install_version` and `prepare_launch` like a normal version.
-pub async fn load_fabric_version(
+pub async fn load_version(
     client: &reqwest::Client,
     dirs: &Dirs,
+    meta: &Meta,
     vanilla: &VersionJson,
     loader: &str,
 ) -> Result<VersionJson> {
     let mc = &vanilla.id;
-    let id = format!("fabric-loader-{loader}-{mc}");
+    let id = format!("{}-{loader}-{mc}", meta.id_prefix);
     let dest = dirs.version_json(&id);
     download_verified(
         client,
         &DownloadTask {
-            url: format!("{META}/{mc}/{loader}/profile/json"),
+            url: format!("{}/{mc}/{loader}/profile/json", meta.loader_url),
             dest: dest.clone(),
             sha1: None,
         },
     )
     .await?;
-    let profile: Profile = serde_json::from_slice(&tokio::fs::read(&dest).await?)?;
+    let profile: LoaderProfile = serde_json::from_slice(&tokio::fs::read(&dest).await?)?;
     Ok(merge(vanilla.clone(), profile))
-}
-
-fn merge(mut v: VersionJson, p: Profile) -> VersionJson {
-    v.inherits_from = Some(v.id.clone());
-    v.id = p.id;
-    if let Some(kind) = p.kind {
-        v.kind = kind;
-    }
-    v.main_class = p.main_class;
-
-    // Loader libraries first, then the vanilla ones
-    let mut libs = p.libraries;
-    libs.extend(std::mem::take(&mut v.libraries));
-    v.libraries = libs;
-
-    if let Some(extra) = p.arguments {
-        let mut args = v.arguments.take().unwrap_or_default();
-        args.game.extend(extra.game);
-        args.jvm.extend(extra.jvm);
-        v.arguments = Some(args);
-    }
-    v
 }

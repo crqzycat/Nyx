@@ -33,21 +33,23 @@ struct SearchResponse {
 }
 
 /// Searches projects of one type (`mod`, `resourcepack`, `shader`, `datapack`, `modpack`).
-/// `mc_version` and `loader` narrow the results when given.
+/// `mc_version` and `loaders` narrow the results when given (any of the loaders matches).
 pub async fn search(
     client: &reqwest::Client,
     query: &str,
     project_type: &str,
     mc_version: Option<&str>,
-    loader: Option<&str>,
+    loaders: Option<&[&str]>,
     offset: u32,
 ) -> Result<Vec<SearchHit>> {
     let mut facets = vec![json!([format!("project_type:{project_type}")])];
     if let Some(v) = mc_version {
         facets.push(json!([format!("versions:{v}")]));
     }
-    if let Some(l) = loader {
-        facets.push(json!([format!("categories:{l}")]));
+    if let Some(list) = loaders {
+        // one group = any of them
+        let any: Vec<String> = list.iter().map(|l| format!("categories:{l}")).collect();
+        facets.push(json!(any));
     }
     let resp: SearchResponse = client
         .get(format!("{API}/search"))

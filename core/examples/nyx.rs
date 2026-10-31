@@ -1,8 +1,9 @@
 use anyhow::{bail, Context, Result};
 use nyx_core::{
     auth::ensure_account,
-    fabric, http_client,
+    http_client,
     instance::{launch_instance, Auth, Instance, Loader},
+    loaders,
     manifest::fetch_manifest,
     paths::Dirs,
 };
@@ -11,7 +12,7 @@ const USAGE: &str = "\
 Nyx dev CLI
 
   versions                           show the newest releases
-  create <name> <version> [fabric]   create an instance
+  create <name> <version> [loader]   create an instance (loader: fabric, quilt, forge, neoforge)
   list                               list instances
   delete <id>                        delete an instance (worlds and mods too)
   play <id> [player name]            launch; with a player name offline,
@@ -35,29 +36,24 @@ async fn main() -> Result<()> {
         "create" => {
             let name = args.next().context("missing name")?;
             let version = args.next().context("missing version")?;
-            let loader = if args.next().as_deref() == Some("fabric") {
-                Loader::Fabric
-            } else {
-                Loader::Vanilla
-            };
+            let loader = Loader::parse(&args.next().unwrap_or_default());
             let manifest = fetch_manifest(&client).await?;
             if manifest.find(&version).is_none() {
                 bail!("unknown Minecraft version {version}");
             }
-            if loader == Loader::Fabric
-                && !fabric::supported_game_versions(&client).await?.contains(&version)
-            {
-                bail!("Fabric does not support Minecraft {version}");
+            if let Some(supported) = loaders::supported_game_versions(&client, loader).await? {
+                if !supported.contains(&version) {
+                    bail!("{} does not support Minecraft {version}", loader.label());
+                }
             }
             let instance = Instance::create(&dirs, &name, &version, loader).await?;
             println!("created '{}' (id: {})", instance.name, instance.id);
         }
         "list" => {
             for i in Instance::list(&dirs).await? {
-                let loader = match (i.loader, &i.loader_version) {
-                    (Loader::Fabric, Some(v)) => format!("fabric {v}"),
-                    (Loader::Fabric, None) => "fabric".to_string(),
-                    (Loader::Vanilla, _) => "vanilla".to_string(),
+                let loader = match &i.loader_version {
+                    Some(v) => format!("{} {v}", i.loader.label()),
+                    None => i.loader.label().to_string(),
                 };
                 println!("{:<20} {:<24} {} / {}", i.id, i.name, i.mc_version, loader);
             }

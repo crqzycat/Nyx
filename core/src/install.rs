@@ -61,7 +61,7 @@ fn library_files(lib: &Library, os: &Os) -> Vec<LibFile> {
         out.push(LibFile {
             rel_path: a.path.clone(),
             url: a.url.clone(),
-            sha1: Some(a.sha1.clone()),
+            sha1: Some(a.sha1.clone()).filter(|s| !s.is_empty()),
             native: false,
         });
     } else if dl.is_none() {
@@ -85,7 +85,7 @@ fn library_files(lib: &Library, os: &Os) -> Vec<LibFile> {
                 out.push(LibFile {
                     rel_path: a.path.clone(),
                     url: a.url.clone(),
-                    sha1: Some(a.sha1.clone()),
+                    sha1: Some(a.sha1.clone()).filter(|s| !s.is_empty()),
                     native: true,
                 });
             }
@@ -122,14 +122,26 @@ pub async fn install_version(
                 continue;
             }
         }
-        for f in library_files(lib, os) {
+        let files = library_files(lib, os);
+        if files.is_empty() {
+            // Written by a loader installer: nothing to download, but it belongs on the classpath
+            if let Some(path) = maven_path(&lib.name) {
+                let dest = dirs.library(&path);
+                if dest.exists() {
+                    classpath.push(dest);
+                }
+            }
+            continue;
+        }
+        for f in files {
             let dest = dirs.library(&f.rel_path);
             if f.native {
                 native_jars.push(dest.clone());
             } else {
                 classpath.push(dest.clone());
             }
-            if seen.insert(dest.clone()) {
+            // an empty URL means the loader installer creates this file
+            if !f.url.is_empty() && seen.insert(dest.clone()) {
                 tasks.push(DownloadTask { url: f.url, dest, sha1: f.sha1 });
             }
         }

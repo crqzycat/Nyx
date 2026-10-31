@@ -363,7 +363,7 @@
         <button class="sub" data-sub="isettings">Settings</button>
       </div>
       <div class="subpane active" id="sub-mods">
-        <p class="note" id="modsNote">Mods need a Fabric instance. Create a new instance with the Fabric loader.</p>
+        <p class="note" id="modsNote">Mods need a mod loader. Create a new instance with Fabric, Quilt, Forge or NeoForge.</p>
         <div class="worldbar" id="worldBar">
           <label>World <select id="worldSelect"></select></label>
         </div>
@@ -488,7 +488,7 @@
           <div class="panel">
             <h3>Installation</h3>
             <label>Platform
-              <select id="oLoader"><option value="vanilla">Vanilla</option><option value="fabric">Fabric</option></select>
+              <select id="oLoader"><option value="vanilla">Vanilla</option><option value="fabric">Fabric</option><option value="quilt">Quilt</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option></select>
             </label>
             <label>Game version <select id="oVersion"></select></label>
             <label id="oLoaderVerWrap">Loader version <select id="oLoaderVer"></select></label>
@@ -532,7 +532,7 @@
     <label>Name <input id="newName" required maxlength="40"></label>
     <label>Minecraft version <select id="newVersion"></select></label>
     <label>Loader
-      <select id="newLoader"><option value="vanilla">Vanilla</option><option value="fabric">Fabric</option></select>
+      <select id="newLoader"><option value="vanilla">Vanilla</option><option value="fabric">Fabric</option><option value="quilt">Quilt</option><option value="forge">Forge</option><option value="neoforge">NeoForge</option></select>
     </label>
     <div class="row">
       <button type="button" id="newCancel">Cancel</button>
@@ -672,6 +672,9 @@ function coverStyle(id) {
   return `background:linear-gradient(135deg, hsl(${h} 55% 34%), hsl(${h + 35} 60% 16%))`;
 }
 
+const LOADER_NAMES = { vanilla: 'Vanilla', fabric: 'Fabric', quilt: 'Quilt', forge: 'Forge', neoforge: 'NeoForge' };
+const loaderLabel = (i) => (LOADER_NAMES[i.loader] || i.loader) + (i.loader !== 'vanilla' && i.loader_version ? ' ' + i.loader_version : '');
+
 const icons = {}; // instance id -> custom icon as data URL
 
 async function loadIcons() {
@@ -720,7 +723,7 @@ async function refresh() {
   grid.replaceChildren();
   for (const i of list) {
     names[i.id] = i.name;
-    const loader = i.loader === 'fabric' ? 'Fabric' + (i.loader_version ? ' ' + i.loader_version : '') : 'Vanilla';
+    const loader = loaderLabel(i);
     grid.append(el('div', { className: 'card', onclick: () => openDetail(i.id) },
       el('div', { className: 'cover', style: coverCss(i.id), textContent: icons[i.id] ? '' : (i.name[0] || '?').toUpperCase() }),
       el('div', { className: 'body' },
@@ -848,7 +851,8 @@ listen('progress', (e) => {
   const { id, done, total } = e.payload;
   $('#bar').style.display = 'block';
   $('#bar div').style.width = (total ? (done / total) * 100 : 0) + '%';
-  setStatus(`${instName(id)}: Downloading ${done} / ${total}`);
+  if (!total) setStatus(`${instName(id)}: Installing the mod loader. This can take a few minutes the first time…`);
+  else setStatus(`${instName(id)}: Downloading ${done} / ${total}`);
 });
 
 function showCrash(id, name, code) {
@@ -909,8 +913,7 @@ async function openDetail(id) {
   if (layout() === 'modern') return openModern(id);
   try { current = await invoke('get_instance', { id }); } catch (e) { setStatus(String(e), true); return; }
   names[current.id] = current.name;
-  const isFabric = current.loader === 'fabric';
-  const loader = isFabric ? 'Fabric' + (current.loader_version ? ' ' + current.loader_version : '') : 'Vanilla';
+  const loader = loaderLabel(current);
   $('#dName').textContent = current.name;
   $('#dChips').replaceChildren(
     el('span', { className: 'chip', textContent: current.mc_version }),
@@ -940,7 +943,7 @@ async function loadKind() {
   $('#worldBar').style.display = kind === 'datapack' ? 'block' : 'none';
 
   let note = '';
-  if (kind === 'mod' && current.loader !== 'fabric') note = 'Mods need a Fabric instance. Create a new instance with the Fabric loader.';
+  if (kind === 'mod' && current.loader === 'vanilla') note = 'Mods need a mod loader. Create a new instance with Fabric, Quilt, Forge or NeoForge.';
   if (!note && kind === 'datapack' && !(await loadWorlds())) note = 'No worlds yet. Start the game once and create a world, then add datapacks here.';
   $('#modsNote').textContent = note;
   $('#modsNote').style.display = note ? 'block' : 'none';
@@ -1407,7 +1410,7 @@ function fmtPlaytime(secs) {
 
 function renderMHeader() {
   const i = M.inst;
-  const loader = i.loader === 'fabric' ? 'Fabric' + (i.loader_version ? ' ' + i.loader_version : '') : 'Vanilla';
+  const loader = loaderLabel(i);
   $('#mIcon').style.cssText = coverCss(i.id);
   $('#mIcon').textContent = icons[i.id] ? '' : (i.name[0] || '?').toUpperCase();
   $('#mName').textContent = i.name;
@@ -1736,8 +1739,8 @@ async function setBKind(k) {
   renderBResults();
   const token = ++B.token;
   const box = $('#addResults');
-  if (k === 'mod' && M.inst.loader !== 'fabric') {
-    box.replaceChildren(el('p', { className: 'note', textContent: 'Mods need a Fabric instance. Create a new instance with the Fabric loader.' }));
+  if (k === 'mod' && M.inst.loader === 'vanilla') {
+    box.replaceChildren(el('p', { className: 'note', textContent: 'Mods need a mod loader. Create a new instance with Fabric, Quilt, Forge or NeoForge.' }));
     return;
   }
   if (k === 'datapack') {
@@ -1973,14 +1976,15 @@ async function fillOVersions(selected, token) {
 }
 
 async function fillOLoaderVersions(token) {
-  const isFabric = $('#oLoader').value === 'fabric';
-  $('#oLoaderVerWrap').style.display = isFabric ? 'flex' : 'none';
-  if (!isFabric) return;
+  const loader = $('#oLoader').value;
+  const modded = loader !== 'vanilla';
+  $('#oLoaderVerWrap').style.display = modded ? 'flex' : 'none';
+  if (!modded) return;
   let list = [];
-  try { list = await invoke('loader_versions', { mcVersion: $('#oVersion').value }); } catch (e) { list = []; }
+  try { list = await invoke('loader_versions', { loader, mcVersion: $('#oVersion').value }); } catch (e) { list = []; }
   if (token !== installToken) return;
   const i = M.inst;
-  const pinned = i.loader === 'fabric' && $('#oVersion').value === i.mc_version ? i.loader_version : null;
+  const pinned = i.loader === loader && $('#oVersion').value === i.mc_version ? i.loader_version : null;
   $('#oLoaderVer').replaceChildren(
     el('option', { value: '', textContent: 'Newest (chosen at launch)' }),
     ...list.map((v) => el('option', { value: v, textContent: v })));
@@ -1993,7 +1997,7 @@ $('#oApplyInstall').onclick = async () => {
   const i = M.inst;
   const loader = $('#oLoader').value;
   const mcVersion = $('#oVersion').value;
-  const loaderVersion = loader === 'fabric' ? ($('#oLoaderVer').value || null) : null;
+  const loaderVersion = loader !== 'vanilla' ? ($('#oLoaderVer').value || null) : null;
   if (!(await confirmDialog('Change installation?', 'Mods stay as they are and may not work with the new version. Check the Content tab for updates afterwards.', 'Change'))) return;
   try {
     M.inst = await invoke('change_installation', { id: i.id, mcVersion, loader, loaderVersion });
@@ -2001,7 +2005,7 @@ $('#oApplyInstall').onclick = async () => {
     M.updates = {};
     renderMHeader();
     fillOptions();
-    setStatus(`Now ${loader === 'fabric' ? 'Fabric' : 'Vanilla'} ${mcVersion}. Check the Content tab for updates.`);
+    setStatus(`Now ${LOADER_NAMES[loader]} ${mcVersion}. Check the Content tab for updates.`);
   } catch (e) { setStatus(String(e), true); }
 };
 

@@ -38,9 +38,9 @@ impl Kind {
     }
 
     /// Only mods are tied to a loader.
-    pub fn loaders(self) -> Option<&'static [&'static str]> {
+    pub fn loaders(self, loader: Loader) -> Option<&'static [&'static str]> {
         match self {
-            Kind::Mod => Some(&["fabric"]),
+            Kind::Mod => loader.modrinth_loaders(),
             _ => None,
         }
     }
@@ -242,8 +242,8 @@ pub async fn install(
     world: Option<&str>,
     project_id: &str,
 ) -> Result<Vec<InstalledMod>> {
-    if kind == Kind::Mod && inst.loader != Loader::Fabric {
-        bail!("mods need a Fabric instance");
+    if kind == Kind::Mod && inst.loader == Loader::Vanilla {
+        bail!("mods need a mod loader (Fabric, Quilt, Forge or NeoForge)");
     }
     let dir = content_dir(dirs, inst, kind, world)?;
     tokio::fs::create_dir_all(&dir).await?;
@@ -264,7 +264,7 @@ pub async fn install(
         }
         let info = modrinth::project(client, &pid).await?;
         let versions =
-            modrinth::project_versions(client, &pid, Some(&inst.mc_version), kind.loaders()).await?;
+            modrinth::project_versions(client, &pid, Some(&inst.mc_version), kind.loaders(inst.loader)).await?;
         let Some(version) = modrinth::pick_version(&versions) else {
             bail!("{} has no {} for Minecraft {}", info.title, kind.label(), inst.mc_version);
         };
@@ -367,7 +367,7 @@ pub async fn check_updates(
         by_hash.insert(hex::encode(Sha1::digest(&bytes)), name);
     }
     let hashes: Vec<String> = by_hash.keys().cloned().collect();
-    let latest = modrinth::latest_by_hash(client, &hashes, kind.loaders(), &inst.mc_version).await?;
+    let latest = modrinth::latest_by_hash(client, &hashes, kind.loaders(inst.loader), &inst.mc_version).await?;
 
     let mut out = Vec::new();
     for (hash, filename) in by_hash {
@@ -393,7 +393,7 @@ pub async fn list_versions(
     project_id: &str,
 ) -> Result<Vec<VersionInfo>> {
     let versions =
-        modrinth::project_versions(client, project_id, Some(&inst.mc_version), kind.loaders()).await?;
+        modrinth::project_versions(client, project_id, Some(&inst.mc_version), kind.loaders(inst.loader)).await?;
     Ok(versions
         .into_iter()
         .map(|v| VersionInfo {

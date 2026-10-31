@@ -2,9 +2,10 @@
 
 use nyx_core::{
     auth::{ensure_account, Account},
-    fabric, http_client,
+    http_client,
     instance::{launch_instance, Auth, Instance, Loader},
     files::{self, FileEntry, WorldInfo},
+    loaders,
     manifest::fetch_manifest_cached,
     modpack,
     modrinth::{self, SearchHit},
@@ -66,11 +67,10 @@ async fn create_instance(
     mc_version: String,
     loader: String,
 ) -> Result<Instance, String> {
-    let loader = if loader == "fabric" { Loader::Fabric } else { Loader::Vanilla };
-    if loader == Loader::Fabric {
-        let supported = fabric::supported_game_versions(&state.client).await.map_err(err)?;
+    let loader = Loader::parse(&loader);
+    if let Some(supported) = loaders::supported_game_versions(&state.client, loader).await.map_err(err)? {
         if !supported.contains(&mc_version) {
-            return Err(format!("Fabric does not support Minecraft {mc_version}"));
+            return Err(format!("{} does not support Minecraft {mc_version}", loader.label()));
         }
     }
     Instance::create(&state.dirs, name.trim(), &mc_version, loader).await.map_err(err)
@@ -90,12 +90,10 @@ async fn release_versions(
     loader: String,
 ) -> Result<Vec<String>, String> {
     let manifest = fetch_manifest_cached(&state.client, &state.dirs).await.map_err(err)?;
-    // For Fabric only offer versions it actually supports
-    let supported = if loader == "fabric" {
-        Some(fabric::supported_game_versions(&state.client).await.map_err(err)?)
-    } else {
-        None
-    };
+    // Only offer versions the loader actually supports
+    let supported = loaders::supported_game_versions(&state.client, Loader::parse(&loader))
+        .await
+        .map_err(err)?;
     Ok(manifest
         .versions
         .into_iter()
@@ -195,16 +193,15 @@ async fn search_mods(
     offset: u32,
 ) -> Result<Vec<SearchHit>, String> {
     let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
-    if kind == Kind::Mod && instance.loader != Loader::Fabric {
-        return Err("Mods need a Fabric instance".into());
+    if kind == Kind::Mod && instance.loader == Loader::Vanilla {
+        return Err("Mods need a mod loader. Create an instance with Fabric, Quilt, Forge or NeoForge.".into());
     }
-    let loader = kind.loaders().and_then(|l| l.first().copied());
     modrinth::search(
         &state.client,
         &query,
         kind.project_type(),
         Some(&instance.mc_version),
-        loader,
+        kind.loaders(instance.loader),
         offset,
     )
     .await
@@ -328,7 +325,7 @@ async fn search_modpacks(
     query: String,
     offset: u32,
 ) -> Result<Vec<SearchHit>, String> {
-    modrinth::search(&state.client, &query, "modpack", None, Some("fabric"), offset)
+    modrinth::search(&state.client, &query, "modpack", None, Some(&modpack::MODPACK_LOADERS), offset)
         .await
         .map_err(err)
 }
@@ -399,8 +396,14 @@ async fn duplicate_instance(state: State<'_, AppState>, id: String) -> Result<In
 }
 
 #[tauri::command]
-async fn loader_versions(state: State<'_, AppState>, mc_version: String) -> Result<Vec<String>, String> {
-    fabric::loader_versions(&state.client, &mc_version).await.map_err(err)
+async fn loader_versions(
+    state: State<'_, AppState>,
+    loader: String,
+    mc_version: String,
+) -> Result<Vec<String>, String> {
+    loaders::loader_versions(&state.client, Loader::parse(&loader), &mc_version)
+        .await
+        .map_err(err)
 }
 
 #[tauri::command]
@@ -414,15 +417,14 @@ async fn change_installation(
     if state.active.lock().await.contains(&id) {
         return Err("Stop the instance before changing it".into());
     }
-    let loader = if loader == "fabric" { Loader::Fabric } else { Loader::Vanilla };
+    let loader = Loader::parse(&loader);
     let manifest = fetch_manifest_cached(&state.client, &state.dirs).await.map_err(err)?;
     if manifest.find(&mc_version).is_none() {
         return Err(format!("unknown Minecraft version {mc_version}"));
     }
-    if loader == Loader::Fabric {
-        let supported = fabric::supported_game_versions(&state.client).await.map_err(err)?;
+    if let Some(supported) = loaders::supported_game_versions(&state.client, loader).await.map_err(err)? {
         if !supported.contains(&mc_version) {
-            return Err(format!("Fabric does not support Minecraft {mc_version}"));
+            return Err(format!("{} does not support Minecraft {mc_version}", loader.label()));
         }
     }
     let mut instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
