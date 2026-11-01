@@ -1,5 +1,6 @@
 //! Nyx core: launcher logic without any UI dependency.
 
+pub mod accounts;
 pub mod auth;
 pub mod config;
 pub mod download;

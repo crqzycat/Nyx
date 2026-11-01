@@ -1,6 +1,6 @@
 use anyhow::{bail, Context, Result};
 use nyx_core::{
-    auth::ensure_account,
+    accounts::{self, Identity},
     http_client,
     instance::{launch_instance, Auth, Instance, Loader},
     loaders,
@@ -15,8 +15,8 @@ Nyx dev CLI
   create <name> <version> [loader]   create an instance (loader: fabric, quilt, forge, neoforge)
   list                               list instances
   delete <id>                        delete an instance (worlds and mods too)
-  play <id> [player name]            launch; with a player name offline,
-                                     without it online (needs NYX_CLIENT_ID)";
+  play <id> [player name]            launch with the active account,
+                                     or offline with the given name";
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -67,18 +67,22 @@ async fn main() -> Result<()> {
             let id = args.next().context("missing id")?;
             let mut instance = Instance::load(&dirs, &id).await?;
 
-            let player = args.next();
-            let account;
-            let auth = match &player {
-                Some(name) => Auth::Offline(name),
+            // the active account of the launcher plays, or an offline name given here
+            let identity = match args.next() {
+                Some(name) => Identity::Offline(name),
                 None => {
-                    let client_id = std::env::var("NYX_CLIENT_ID")
-                        .context("set NYX_CLIENT_ID for online play, or pass a player name for offline")?;
-                    account = ensure_account(&client, &client_id, &dirs.account_file(), |dc| {
-                        println!("Open {} and enter the code: {}", dc.verification_uri, dc.user_code);
-                    })
-                    .await?;
-                    println!("logged in as {}", account.name);
+                    let client_id = nyx_core::config::built_in_client_id()
+                        .map(str::to_string)
+                        .or_else(|| std::env::var("NYX_CLIENT_ID").ok());
+                    accounts::resolve(&client, &dirs, client_id.as_deref()).await?
+                }
+            };
+            let account;
+            let auth = match &identity {
+                Identity::Offline(name) => Auth::Offline(name),
+                Identity::Online(acc) => {
+                    account = acc.clone();
+                    println!("playing as {}", account.name);
                     Auth::Online(&account)
                 }
             };

@@ -98,6 +98,18 @@ pub struct Instance {
     /// Unix timestamp (seconds) of the last time the game was closed
     #[serde(default)]
     pub last_played: Option<u64>,
+    /// Set when the instance was created from a Modrinth modpack
+    #[serde(default)]
+    pub modpack: Option<ModpackSource>,
+}
+
+/// Where a modpack instance came from, so Nyx can look for updates.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct ModpackSource {
+    pub project_id: String,
+    pub version_id: String,
+    pub version_number: String,
+    pub title: String,
 }
 
 /// How the player signs in when launching.
@@ -152,6 +164,7 @@ impl Instance {
             extra_jvm_args: Vec::new(),
             played_secs: 0,
             last_played: None,
+            modpack: None,
         };
         instance.save(dirs).await?;
         Ok(instance)

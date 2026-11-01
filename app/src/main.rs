@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use nyx_core::{
-    auth::{ensure_account, Account},
+    accounts::{self, Identity, Store},
     http_client,
     instance::{launch_instance, Auth, Instance, Loader},
     files::{self, FileEntry, WorldInfo},
@@ -539,7 +539,8 @@ async fn save_client_id(state: State<'_, AppState>, client_id: String) -> Result
 /// Opens the Microsoft login page in the browser. Only Microsoft addresses are allowed.
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    const ALLOWED: [&str; 3] = [
+    const ALLOWED: [&str; 4] = [
+        "https://modrinth.com/",
         "https://www.microsoft.com/",
         "https://microsoft.com/",
         "https://login.microsoftonline.com/",
@@ -558,16 +559,37 @@ fn open_url(url: String) -> Result<(), String> {
     Ok(())
 }
 
-/// Name of the saved Microsoft account, if there is one.
 #[tauri::command]
-async fn account(state: State<'_, AppState>) -> Result<Option<String>, String> {
-    let acc = Account::load(&state.dirs.account_file()).await.map_err(err)?;
-    Ok(acc.map(|a| a.name))
+async fn list_accounts(state: State<'_, AppState>) -> Result<Vec<accounts::AccountView>, String> {
+    Ok(Store::load(&state.dirs).await.map_err(err)?.views())
 }
 
 #[tauri::command]
+async fn add_offline_account(state: State<'_, AppState>, name: String) -> Result<(), String> {
+    let mut store = Store::load(&state.dirs).await.map_err(err)?;
+    store.add_offline(&name).map_err(err)?;
+    store.save(&state.dirs).await.map_err(err)
+}
+
+#[tauri::command]
+async fn set_active_account(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut store = Store::load(&state.dirs).await.map_err(err)?;
+    store.set_active(&id).map_err(err)?;
+    store.save(&state.dirs).await.map_err(err)
+}
+
+#[tauri::command]
+async fn remove_account(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut store = Store::load(&state.dirs).await.map_err(err)?;
+    store.remove(&id);
+    store.save(&state.dirs).await.map_err(err)
+}
+
+/// Signs in with another Microsoft account (the code and link come as a `login-code` event).
+#[tauri::command]
 async fn login(app: AppHandle, state: State<'_, AppState>) -> Result<String, String> {
-    let acc = ensure_account(&state.client, &client_id(&state.dirs).await?, &state.dirs.account_file(), |dc| {
+    let cid = client_id(&state.dirs).await?;
+    let account = accounts::add_microsoft(&state.client, &cid, &state.dirs, |dc| {
         let _ = app.emit(
             "login-code",
             json!({ "url": dc.verification_uri, "code": dc.user_code }),
@@ -575,7 +597,54 @@ async fn login(app: AppHandle, state: State<'_, AppState>) -> Result<String, Str
     })
     .await
     .map_err(err)?;
-    Ok(acc.name)
+    Ok(account.name)
+}
+
+/// Search on Modrinth without an instance (the Discover page).
+#[tauri::command]
+async fn discover_search(
+    state: State<'_, AppState>,
+    project_type: String,
+    query: String,
+    mc_version: Option<String>,
+    loader: Option<String>,
+    offset: u32,
+) -> Result<Vec<SearchHit>, String> {
+    const TYPES: [&str; 5] = ["mod", "modpack", "resourcepack", "shader", "datapack"];
+    if !TYPES.contains(&project_type.as_str()) {
+        return Err("unknown project type".into());
+    }
+    let loaders = if matches!(project_type.as_str(), "mod" | "modpack") {
+        loader.as_deref().map(Loader::parse).and_then(|l| l.modrinth_loaders())
+    } else {
+        None
+    };
+    modrinth::search(&state.client, &query, &project_type, mc_version.as_deref(), loaders, offset)
+        .await
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn check_modpack_update(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<modpack::ModpackUpdate>, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    modpack::check_modpack_update(&state.client, &instance).await.map_err(err)
+}
+
+/// Updates a modpack instance. Progress comes as `import-progress` events.
+#[tauri::command]
+async fn update_modpack(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<Instance, String> {
+    if state.active.lock().await.contains(&id) {
+        return Err("Stop the instance before updating it".into());
+    }
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    modpack::update_modpack(&state.client, &state.dirs, &instance, move |done, total| {
+        let _ = app.emit("import-progress", json!({ "done": done, "total": total }));
+    })
+    .await
+    .map_err(err)
 }
 
 /// Kills the running game of this instance.
@@ -588,44 +657,29 @@ async fn stop(state: State<'_, AppState>, id: String) -> Result<(), String> {
 }
 
 async fn prepare_play(
-    app: &AppHandle,
     dirs: &Dirs,
     client: &reqwest::Client,
     id: &str,
-    online: bool,
     world: Option<&str>,
-) -> Result<(Instance, Option<Account>), String> {
+) -> Result<(Instance, Identity), String> {
     let instance = Instance::load(dirs, id).await.map_err(err)?;
     if let Some(w) = world {
         files::world_dir(dirs, &instance, w).await.map_err(err)?;
     }
-    let account = if online {
-        let login_app = app.clone();
-        let acc = ensure_account(client, &client_id(dirs).await?, &dirs.account_file(), move |dc| {
-            let _ = login_app.emit(
-                "login-code",
-                json!({ "url": dc.verification_uri, "code": dc.user_code }),
-            );
-        })
-        .await
-        .map_err(err)?;
-        Some(acc)
-    } else {
-        None
-    };
-    Ok((instance, account))
+    // the client ID is only needed to refresh an expired Microsoft login
+    let cid = client_id(dirs).await.ok();
+    let identity = accounts::resolve(client, dirs, cid.as_deref()).await.map_err(err)?;
+    Ok((instance, identity))
 }
 
 /// Starts the install/launch in the background and reports through the events
-/// `status`, `progress` (both with the instance `id`) and `login-code`.
+/// `status` and `progress` (both with the instance `id`). The active account plays.
 /// Several instances can run at the same time.
 #[tauri::command]
 async fn play(
     app: AppHandle,
     state: State<'_, AppState>,
     id: String,
-    player: String,
-    online: bool,
     world: Option<String>,
 ) -> Result<(), String> {
     if !state.active.lock().await.insert(id.clone()) {
@@ -633,7 +687,7 @@ async fn play(
     }
     let dirs = state.dirs.clone();
     let client = state.client.clone();
-    let (mut instance, account) = match prepare_play(&app, &dirs, &client, &id, online, world.as_deref()).await {
+    let (mut instance, identity) = match prepare_play(&dirs, &client, &id, world.as_deref()).await {
         Ok(v) => v,
         Err(e) => {
             state.active.lock().await.remove(&id);
@@ -643,9 +697,9 @@ async fn play(
 
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        let auth = match &account {
-            Some(a) => Auth::Online(a),
-            None => Auth::Offline(&player),
+        let auth = match &identity {
+            Identity::Online(a) => Auth::Online(a),
+            Identity::Offline(name) => Auth::Offline(name),
         };
         let _ = app.emit("status", json!({ "id": id, "state": "installing" }));
         let progress_app = app.clone();
@@ -717,8 +771,14 @@ fn main() {
             create_instance,
             delete_instance,
             release_versions,
-            account,
+            list_accounts,
+            add_offline_account,
+            set_active_account,
+            remove_account,
             login,
+            discover_search,
+            check_modpack_update,
+            update_modpack,
             play,
             stop,
             get_instance,

@@ -496,7 +496,10 @@ pub async fn identify_installed(
     let world_owned = world.map(str::to_string);
 
     let mut files: Vec<(String, String)> = Vec::new(); // (hash, base name)
-    for (name, base, _) in scan(&dir, kind).await? {
+    let present = scan(&dir, kind).await?;
+    let present_bases: HashSet<String> = present.iter().map(|(_, b, _)| b.clone()).collect();
+    records.retain(|r| r.world != world_owned || present_bases.contains(&r.filename));
+    for (name, base, _) in present {
         if records.iter().any(|r| r.filename == base && r.world == world_owned) {
             continue;
         }

@@ -242,7 +242,19 @@
   .f-crumbs { flex:1; display:flex; align-items:center; flex-wrap:wrap; gap:2px; align-self:center; min-width:0; }
   .f-crumbs .link { padding:2px 4px; }
   @media (max-width: 760px) { .f-row { grid-template-columns:20px minmax(0,1fr) auto; } .f-size, .f-date { display:none; } }
+  .home-block { margin-bottom:26px; }
+  .home-h { margin:0; font-size:15px; }
+  .home-icon { display:flex; align-items:center; justify-content:center; font-weight:800; color:rgba(255,255,255,.45); }
+  .item .play { width:auto; padding:6px 16px; }
+  #accountList { display:flex; flex-direction:column; gap:8px; }
+  .acc-avatar { display:flex; align-items:center; justify-content:center; background:var(--accent); color:var(--on-accent); font-weight:700; border-radius:50% !important; }
+  .m-banner { display:none; align-items:center; gap:14px; background:color-mix(in srgb, var(--accent) 15%, var(--panel)); border:1px solid var(--accent); border-radius:12px; padding:12px 16px; margin-bottom:12px; }
+  .m-banner .grow { min-width:0; }
+  .m-banner .d { color:var(--dim); font-size:12px; }
+  #dResults { margin-top:4px; }
+  .m-chips select, .m-toolbar select { border-radius:10px; padding:8px 12px; display:inline-block; }
 </style>
+
 
 
 </head>
@@ -256,8 +268,14 @@
 
 <div id="app">
   <nav>
-    <button class="nav-btn active" data-tab="instances" title="Instances">
+    <button class="nav-btn active" data-tab="home" title="Home">
+      <svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></svg>
+    </button>
+    <button class="nav-btn" data-tab="instances" title="Library">
       <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    </button>
+    <button class="nav-btn" data-tab="discover" title="Discover">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg>
     </button>
     <button class="nav-btn" data-tab="settings" title="Settings">
       <svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
@@ -267,7 +285,44 @@
   </nav>
 
   <main>
-    <section class="tab active" id="tab-instances">
+    <section class="tab active" id="tab-home">
+      <h2 id="homeTitle">Welcome back</h2>
+      <div class="home-block">
+        <div class="tab-head"><h3 class="home-h">Jump back in</h3></div>
+        <div class="list" id="homeRecent"></div>
+      </div>
+      <div class="home-block">
+        <div class="tab-head"><h3 class="home-h">Updates</h3><button class="m-btn" id="homeCheck">Check for updates</button></div>
+        <div class="list" id="homeUpdates"><p class="note">Looks for new modpack versions and updates of mods, resource packs and shaders in all your instances.</p></div>
+      </div>
+      <div class="home-block">
+        <div class="tab-head"><h3 class="home-h">Popular modpacks</h3><button class="m-btn" id="homeMore">Discover more</button></div>
+        <div class="list" id="homePacks"><p class="note">Loading…</p></div>
+      </div>
+    </section>
+
+    <section class="tab" id="tab-discover">
+      <h2>Discover</h2>
+      <div class="m-chips" id="dTypes">
+        <button class="m-chip active" data-t="mod">Mods</button>
+        <button class="m-chip" data-t="modpack">Modpacks</button>
+        <button class="m-chip" data-t="resourcepack">Resource packs</button>
+        <button class="m-chip" data-t="shader">Shaders</button>
+        <button class="m-chip" data-t="datapack">Datapacks</button>
+      </div>
+      <div class="m-toolbar">
+        <input id="dSearch" placeholder="Search Modrinth…">
+        <select id="dVersion"><option value="">Any version</option></select>
+        <select id="dLoader">
+          <option value="">Any loader</option><option value="fabric">Fabric</option><option value="quilt">Quilt</option>
+          <option value="forge">Forge</option><option value="neoforge">NeoForge</option>
+        </select>
+      </div>
+      <div class="list" id="dResults"></div>
+      <div style="margin-top:10px"><button class="m-btn" id="dMore" style="display:none">Load more</button></div>
+    </section>
+
+    <section class="tab" id="tab-instances">
       <div class="tab-head">
         <h2>Instances</h2>
         <div class="actions">
@@ -286,20 +341,19 @@
         <button class="stab" data-set="customize">Customize</button>
       </div>
       <div id="set-account">
-      <div class="panel">
-        <h3>Account</h3>
-        <div id="account"></div>
-        <label class="check"><span class="switch"><input type="checkbox" id="online"><span class="slider"></span></span> Play online with this account</label>
-        <div class="note" id="loginNote" style="display:none"></div>
-        <div class="actions"><button id="login">Microsoft login</button></div>
+        <div class="panel" style="max-width:640px">
+          <h3>Accounts</h3>
+          <div id="accountList"></div>
+          <div class="note" id="loginNote" style="display:none"></div>
+          <div><button class="primary" id="addMs">Add Microsoft account</button></div>
+        </div>
+        <div class="panel" style="max-width:640px">
+          <h3>Offline account</h3>
+          <div class="note">Plays without a Mojang login: no skin and no online servers.</div>
+          <label>Player name <input id="offName" maxlength="16" placeholder="Steve"></label>
+          <div><button id="addOffline">Add offline account</button></div>
+        </div>
       </div>
-      <div class="panel">
-        <h3>Offline</h3>
-        <label>Player name
-          <input id="player" maxlength="16" value="Player">
-        </label>
-      </div>
-    </div>
       <div id="set-general" style="display:none">
         <div class="panel">
           <h3>New instances</h3>
@@ -414,6 +468,7 @@
       </div>
 
       <div class="m-pane active" id="m-content">
+        <div class="m-banner" id="mPackBanner"></div>
         <div class="m-toolbar">
           <input id="mSearch" placeholder="Search content…">
           <button class="m-btn accent" id="mUpdateAll" style="display:none">Update all</button>
@@ -556,6 +611,16 @@
   </div>
 </dialog>
 
+<dialog id="installDialog" class="wide">
+  <div class="dbody">
+    <h3 id="idTitle"></h3>
+    <label>Instance <select id="idInstance"></select></label>
+    <label id="idWorldWrap">World <select id="idWorld"></select></label>
+    <div class="note" id="idNote"></div>
+    <div class="row"><button id="idCancel">Cancel</button><button class="primary" id="idGo">Install</button></div>
+  </div>
+</dialog>
+
 <dialog id="versionDialog" class="wide">
   <div class="dbody">
     <h3 id="versionTitle"></h3>
@@ -616,11 +681,13 @@ $('#close').onclick = () => win.close();
 
 function showTab(name) {
   if (name !== 'mdetail') stopLogs();
+  if (name === 'home') loadHome();
+  if (name === 'discover') initDiscover();
   document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + name));
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === (['detail', 'mdetail'].includes(name) ? 'instances' : name)));
 }
 document.querySelectorAll('.nav-btn').forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
-$('#avatar').onclick = () => showTab('settings');
+$('#avatar').onclick = () => { showTab('settings'); document.querySelector('.stab[data-set=account]').click(); };
 
 // In-app replacement for window.confirm(). Resolves to true only for the confirm button.
 function confirmDialog(title, text, okLabel = 'Remove') {
@@ -755,7 +822,7 @@ async function play(id, world = null) {
   updateButtons();
   setStatus(`${instName(id)}: Preparing…`);
   try {
-    await invoke('play', { id, player: $('#player').value.trim() || 'Player', online: $('#online').checked, world });
+    await invoke('play', { id, world });
   } catch (e) {
     setStatus(`${instName(id)}: ${e}`, true);
     delete games[id];
@@ -771,10 +838,58 @@ async function remove(i) {
 }
 
 async function showAccount() {
-  const name = await invoke('account').catch(() => null);
-  $('#account').textContent = name ? `Signed in as ${name}` : 'Not signed in';
-  $('#avatar').textContent = name ? name[0].toUpperCase() : '?';
+  let list = [];
+  try { list = await invoke('list_accounts'); } catch (e) { /* ignore */ }
+  const active = list.find((a) => a.active);
+  $('#avatar').textContent = active ? active.name[0].toUpperCase() : '?';
+  $('#avatar').title = active ? `${active.name}: click to manage accounts` : 'No account yet';
+  const box = $('#accountList');
+  box.replaceChildren();
+  if (!list.length) box.append(el('p', { className: 'note', textContent: 'No account yet. Without one the game starts offline as "Player".' }));
+  for (const a of list) {
+    box.append(el('div', { className: 'item' },
+      el('div', { className: 'icon acc-avatar', textContent: a.name[0].toUpperCase() }),
+      el('div', { className: 'grow' },
+        el('div', { className: 't', textContent: a.name }),
+        el('div', { className: 'd', textContent: (a.kind === 'microsoft' ? 'Microsoft' : 'Offline') + (a.needs_login ? ' · sign in again' : '') })),
+      a.active
+        ? el('span', { className: 'chip', textContent: 'In use' })
+        : el('button', { className: 'm-btn', textContent: 'Use', onclick: () => useAccount(a.id) }),
+      el('button', { className: 'm-icon-btn del', title: 'Remove', onclick: () => removeAccount(a) }, svg(ICON_TRASH))));
+  }
+  const home = $('#homeTitle');
+  if (home) home.textContent = active ? `Welcome back, ${active.name}` : 'Welcome back';
 }
+
+async function useAccount(id) {
+  try { await invoke('set_active_account', { id }); } catch (e) { setStatus(String(e), true); }
+  showAccount();
+}
+
+async function removeAccount(a) {
+  const text = a.kind === 'microsoft' ? 'You can sign in with this account again later.' : 'The offline account is removed.';
+  if (!(await confirmDialog(`Remove "${a.name}"?`, text, 'Remove'))) return;
+  try { await invoke('remove_account', { id: a.id }); } catch (e) { setStatus(String(e), true); }
+  showAccount();
+}
+
+$('#addMs').onclick = async () => {
+  try {
+    await invoke('login');
+    setStatus('Account added');
+  } catch (e) { setStatus(String(e), true); }
+  $('#loginDialog').close();
+  showAccount();
+};
+
+$('#addOffline').onclick = async () => {
+  try {
+    await invoke('add_offline_account', { name: $('#offName').value });
+    $('#offName').value = '';
+    setStatus('Offline account added');
+  } catch (e) { setStatus(String(e), true); }
+  showAccount();
+};
 
 async function loadVersions() {
   const sel = $('#newVersion');
@@ -802,21 +917,6 @@ $('#newForm').onsubmit = async () => {
   refresh();
 };
 
-$('#login').onclick = async () => {
-  try {
-    await invoke('login');
-    $('#loginDialog').close();
-    showAccount();
-  } catch (e) {
-    $('#loginDialog').close();
-    setStatus(String(e), true);
-  }
-};
-
-$('#player').value = localStorage.getItem('player') || 'Player';
-$('#player').onchange = () => localStorage.setItem('player', $('#player').value);
-$('#online').checked = localStorage.getItem('online') === '1';
-$('#online').onchange = () => localStorage.setItem('online', $('#online').checked ? '1' : '0');
 
 let loginInfo = null;
 
@@ -1449,6 +1549,7 @@ async function openModern(id) {
   showTab('mdetail');
   setMTab('content');
   setMFilter('all');
+  checkPackUpdate();
 }
 
 // --- tabs
@@ -2082,9 +2183,253 @@ $('#oDelete').onclick = async () => {
   } catch (e) { setStatus(String(e), true); }
 };
 
+// ---------- modpack updates ----------
+async function checkPackUpdate() {
+  const banner = $('#mPackBanner');
+  banner.style.display = 'none';
+  if (!M.inst || !M.inst.modpack) return;
+  const id = M.inst.id;
+  let info = null;
+  try { info = await invoke('check_modpack_update', { id }); } catch (e) { return; }
+  if (!info || !M.inst || M.inst.id !== id) return;
+  banner.replaceChildren(
+    el('div', { className: 'grow' },
+      el('strong', { textContent: `${info.title}: update available` }),
+      el('div', { className: 'd', textContent: `${info.current} → ${info.latest}. Your worlds and the mods you added yourself stay.` })),
+    el('button', { className: 'primary small', textContent: 'Update modpack', onclick: () => runModpackUpdate(M.inst) }));
+  banner.style.display = 'flex';
+}
+
+async function runModpackUpdate(inst) {
+  if (games[inst.id]) { setStatus('Stop the instance before updating it', true); return; }
+  if (importing) return;
+  if (!(await confirmDialog(`Update "${inst.name}"?`, 'Files of the old pack version are replaced or removed. Worlds and mods you added yourself stay.', 'Update'))) return;
+  setImporting(true);
+  setStatus('Updating the modpack…');
+  try {
+    const updated = await invoke('update_modpack', { id: inst.id });
+    setStatus(`Updated "${updated.name}" to ${updated.modpack ? updated.modpack.version_number : 'the newest version'}`);
+    if (M.inst && M.inst.id === updated.id) {
+      M.inst = updated;
+      current = updated;
+      $('#mPackBanner').style.display = 'none';
+      renderMHeader();
+      fillOptions();
+      loadContent({ check: true });
+    }
+  } catch (e) { setStatus(String(e), true); }
+  if (!anyStarting()) $('#bar').style.display = 'none';
+  setImporting(false);
+  refresh();
+}
+
+// ---------- Modrinth search rows (Home and Discover) ----------
+function hitRow(h, type, onInstall) {
+  return el('div', { className: 'item' },
+    icon(h.icon_url),
+    el('div', { className: 'grow' },
+      el('div', { className: 't', textContent: h.title }),
+      el('div', { className: 'd', textContent: `by ${h.author} · ${fmtCount(h.downloads)} downloads` }),
+      el('div', { className: 'd', textContent: h.description })),
+    el('button', { className: 'm-btn', textContent: 'View', onclick: () => invoke('open_url', { url: `https://modrinth.com/${type}/${h.slug}` }).catch((e) => setStatus(String(e), true)) }),
+    el('button', { className: 'primary small', textContent: 'Install', onclick: () => onInstall(h) }));
+}
+
+const installModpackFrom = (h) => runImport(`Downloading ${h.title}…`, () => invoke('install_modpack', { projectId: h.project_id }));
+
+// ---------- Home ----------
+let homePacksLoaded = false;
+
+async function loadHome() {
+  let list = [];
+  try { list = await invoke('list_instances'); } catch (e) { /* ignore */ }
+  await loadIcons();
+  const recent = [...list].sort((a, b) => (b.last_played || 0) - (a.last_played || 0)).slice(0, 5);
+  const box = $('#homeRecent');
+  box.replaceChildren();
+  if (!recent.length) box.append(el('p', { className: 'note', textContent: 'No instances yet. Create one in the Library or install a modpack below.' }));
+  for (const i of recent) {
+    names[i.id] = i.name;
+    const played = i.last_played ? ` · played ${new Date(i.last_played * 1000).toLocaleDateString()}` : '';
+    box.append(el('div', { className: 'item', onclick: () => openDetail(i.id), style: 'cursor:pointer' },
+      el('div', { className: 'icon home-icon', style: coverCss(i.id), textContent: icons[i.id] ? '' : (i.name[0] || '?').toUpperCase() }),
+      el('div', { className: 'grow' },
+        el('div', { className: 't', textContent: i.name }),
+        el('div', { className: 'd', textContent: `${i.mc_version} · ${loaderLabel(i)}${played}` })),
+      playButton(i.id)));
+  }
+  updateButtons();
+  loadHomePacks();
+}
+
+async function loadHomePacks() {
+  if (homePacksLoaded) return;
+  const box = $('#homePacks');
+  let hits = [];
+  try {
+    hits = await invoke('discover_search', { projectType: 'modpack', query: '', mcVersion: null, loader: null, offset: 0 });
+  } catch (e) {
+    box.replaceChildren(el('p', { className: 'note', textContent: 'Could not load modpacks. Are you offline?' }));
+    return;
+  }
+  homePacksLoaded = true;
+  box.replaceChildren(...hits.slice(0, 6).map((h) => hitRow(h, 'modpack', installModpackFrom)));
+}
+$('#homeMore').onclick = () => { showTab('discover'); setDiscoverType('modpack'); };
+
+// Looks at every instance, one after the other, so it can take a while with many instances.
+$('#homeCheck').onclick = async () => {
+  const btn = $('#homeCheck');
+  btn.disabled = true;
+  const box = $('#homeUpdates');
+  box.replaceChildren(el('p', { className: 'note', textContent: 'Checking…' }));
+  let list = [];
+  try { list = await invoke('list_instances'); } catch (e) { setStatus(String(e), true); }
+  const rows = [];
+  let n = 0;
+  for (const i of list) {
+    setStatus(`Checking for updates ${++n}/${list.length}: ${i.name}`);
+    let pack = null;
+    if (i.modpack) { try { pack = await invoke('check_modpack_update', { id: i.id }); } catch (e) { /* offline */ } }
+    let count = 0;
+    for (const kind of ['mod', 'resourcepack', 'shader']) {
+      try {
+        const found = await invoke('check_updates', { id: i.id, kind, world: null });
+        count += found.filter((u) => !u.up_to_date).length;
+      } catch (e) { /* ignore */ }
+    }
+    if (pack || count) rows.push({ i, pack, count });
+  }
+  setStatus(rows.length ? `${rows.length} instance(s) have updates` : 'Everything is up to date');
+  box.replaceChildren();
+  if (!rows.length) box.append(el('p', { className: 'note', textContent: 'Everything is up to date.' }));
+  for (const { i, pack, count } of rows) {
+    const parts = [];
+    if (pack) parts.push(`Modpack ${pack.current} → ${pack.latest}`);
+    if (count) parts.push(`${count} content update${count === 1 ? '' : 's'}`);
+    box.append(el('div', { className: 'item' },
+      el('div', { className: 'icon home-icon', style: coverCss(i.id), textContent: icons[i.id] ? '' : (i.name[0] || '?').toUpperCase() }),
+      el('div', { className: 'grow' },
+        el('div', { className: 't', textContent: i.name }),
+        el('div', { className: 'd', textContent: parts.join(' · ') })),
+      ...(pack ? [el('button', { className: 'primary small', textContent: 'Update modpack', onclick: () => runModpackUpdate(i) })] : []),
+      el('button', { className: 'm-btn', textContent: 'Open', onclick: () => openDetail(i.id) })));
+  }
+  btn.disabled = false;
+};
+
+// ---------- Discover ----------
+const D = { type: 'mod', offset: 0, token: 0, timer: null, ready: false };
+
+async function initDiscover() {
+  if (D.ready) return;
+  D.ready = true;
+  try {
+    const versions = await invoke('release_versions', { loader: 'vanilla' });
+    $('#dVersion').append(...versions.map((v) => el('option', { value: v, textContent: v })));
+  } catch (e) { /* the filter stays on "any version" */ }
+  setDiscoverType('mod');
+}
+
+function setDiscoverType(type) {
+  D.type = type;
+  document.querySelectorAll('#dTypes .m-chip').forEach((c) => c.classList.toggle('active', c.dataset.t === type));
+  $('#dLoader').style.display = type === 'mod' || type === 'modpack' ? 'inline-block' : 'none';
+  discoverSearch(false);
+}
+document.querySelectorAll('#dTypes .m-chip').forEach((c) => (c.onclick = () => setDiscoverType(c.dataset.t)));
+$('#dVersion').onchange = () => discoverSearch(false);
+$('#dLoader').onchange = () => discoverSearch(false);
+$('#dSearch').oninput = () => {
+  clearTimeout(D.timer);
+  D.timer = setTimeout(() => discoverSearch(false), 350);
+};
+$('#dMore').onclick = () => discoverSearch(true);
+
+async function discoverSearch(more) {
+  const token = ++D.token;
+  if (!more) { D.offset = 0; $('#dResults').replaceChildren(el('p', { className: 'note', textContent: 'Searching…' })); }
+  let hits = [];
+  try {
+    hits = await invoke('discover_search', {
+      projectType: D.type,
+      query: $('#dSearch').value.trim(),
+      mcVersion: $('#dVersion').value || null,
+      loader: $('#dLoader').value || null,
+      offset: D.offset,
+    });
+  } catch (e) {
+    if (token === D.token) $('#dResults').replaceChildren(el('p', { className: 'note', textContent: String(e) }));
+    return;
+  }
+  if (token !== D.token) return;
+  D.offset += hits.length;
+  const box = $('#dResults');
+  if (!more) box.replaceChildren();
+  if (!hits.length && !more) box.append(el('p', { className: 'note', textContent: 'Nothing found.' }));
+  const onInstall = D.type === 'modpack' ? installModpackFrom : (h) => openInstallDialog(h, D.type);
+  for (const h of hits) box.append(hitRow(h, D.type, onInstall));
+  $('#dMore').style.display = hits.length >= 20 ? 'inline-block' : 'none';
+}
+
+// Which instance gets the project?
+let installTarget = null;
+
+async function openInstallDialog(hit, type) {
+  let list = [];
+  try { list = await invoke('list_instances'); } catch (e) { setStatus(String(e), true); return; }
+  if (!list.length) { setStatus('Create an instance first (Library).', true); return; }
+  installTarget = { hit, type, list };
+  $('#idTitle').textContent = `Install ${hit.title}`;
+  const wantVersion = $('#dVersion').value;
+  const usable = (i) => type !== 'mod' || i.loader !== 'vanilla';
+  $('#idInstance').replaceChildren(...list.map((i) => el('option', {
+    value: i.id, disabled: !usable(i),
+    textContent: `${i.name} (${i.mc_version} · ${loaderLabel(i)})${usable(i) ? '' : ' – needs a mod loader'}`,
+  })));
+  const pick = list.find((i) => usable(i) && (!wantVersion || i.mc_version === wantVersion)) || list.find(usable);
+  if (pick) $('#idInstance').value = pick.id;
+  $('#idWorldWrap').style.display = type === 'datapack' ? 'flex' : 'none';
+  $('#installDialog').showModal();
+  updateInstallDialog();
+}
+
+async function updateInstallDialog() {
+  const { type } = installTarget;
+  const id = $('#idInstance').value;
+  let note = '';
+  let ok = !!id && !$('#idInstance').selectedOptions[0].disabled;
+  if (!ok) note = 'This instance cannot take this project.';
+  if (ok && type === 'datapack') {
+    let worlds = [];
+    try { worlds = await invoke('list_worlds', { id }); } catch (e) { /* ignore */ }
+    if ($('#idInstance').value !== id) return;
+    $('#idWorld').replaceChildren(...worlds.map((w) => el('option', { value: w, textContent: w })));
+    if (!worlds.length) { ok = false; note = 'This instance has no worlds yet. Start it once and create a world.'; }
+  }
+  $('#idNote').textContent = note;
+  $('#idGo').disabled = !ok;
+}
+$('#idInstance').onchange = updateInstallDialog;
+$('#idCancel').onclick = () => $('#installDialog').close();
+
+$('#idGo').onclick = async () => {
+  const { hit, type } = installTarget;
+  const id = $('#idInstance').value;
+  const world = type === 'datapack' ? $('#idWorld').value : null;
+  $('#installDialog').close();
+  setStatus(`Installing ${hit.title}…`);
+  try {
+    const added = await invoke('install_mod', { id, kind: type, world, projectId: hit.project_id });
+    const where = names[id] || 'the instance';
+    setStatus(added.length ? `Installed ${added.map((m) => m.title).join(', ')} in ${where}` : `${hit.title} is already in ${where}`);
+  } catch (e) { setStatus(`${hit.title}: ${e}`, true); }
+};
+
 refresh();
 showAccount();
 loadClientId();
+loadHome();
 </script>
 </body>
 </html>

@@ -68,6 +68,11 @@ impl Dirs {
         self.root.join("settings.json")
     }
 
+    pub fn accounts_file(&self) -> PathBuf {
+        self.root.join("accounts.json")
+    }
+
+    /// The single account file of older Nyx versions (read once to migrate)
     pub fn account_file(&self) -> PathBuf {
         self.root.join("account.json")
     }
