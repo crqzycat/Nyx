@@ -661,8 +661,9 @@ async fn get_skin(state: State<'_, AppState>, uuid: String) -> Result<Option<Str
 
 /// Instances of other launchers on this computer.
 #[tauri::command]
-async fn detect_launchers() -> Result<Vec<launchers::ExternalLauncher>, String> {
-    tokio::task::spawn_blocking(launchers::detect).await.map_err(err)
+async fn detect_launchers(extra: Option<String>) -> Result<Vec<launchers::ExternalLauncher>, String> {
+    let extra: Vec<std::path::PathBuf> = extra.into_iter().map(Into::into).collect();
+    tokio::task::spawn_blocking(move || launchers::detect(&extra)).await.map_err(err)
 }
 
 /// Copies an instance of another launcher into a new Nyx instance.
@@ -671,8 +672,10 @@ async fn import_external(
     state: State<'_, AppState>,
     launcher: String,
     game_dir: String,
+    extra: Option<String>,
 ) -> Result<Instance, String> {
-    launchers::import(&state.dirs, &launcher, &game_dir).await.map_err(err)
+    let extra: Vec<std::path::PathBuf> = extra.into_iter().map(Into::into).collect();
+    launchers::import(&state.dirs, &launcher, &game_dir, extra).await.map_err(err)
 }
 
 /// Kills the running game of this instance.

@@ -25,6 +25,8 @@ pub struct ExternalInstance {
 pub struct ExternalLauncher {
     pub name: String,
     pub instances: Vec<ExternalInstance>,
+    /// Why there are no instances (not found, unreadable, ...), shown to the user
+    pub note: Option<String>,
 }
 
 fn home() -> Option<PathBuf> {
@@ -207,6 +209,13 @@ fn detect_vanilla() -> Vec<ExternalInstance> {
     out
 }
 
+fn list_tables(conn: &rusqlite::Connection) -> String {
+    conn.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .and_then(|mut stmt| stmt.query_map([], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>())
+        .map(|names| names.join(", "))
+        .unwrap_or_default()
+}
+
 /// The Modrinth App keeps its profiles in a database.
 fn read_modrinth_db(root: &Path, db: &Path) -> Result<Vec<ExternalInstance>> {
     // Work on a copy: the app may be running and holds the file open
@@ -223,22 +232,30 @@ fn read_modrinth_db(root: &Path, db: &Path) -> Result<Vec<ExternalInstance>> {
     }
     let result = (|| -> Result<Vec<ExternalInstance>> {
         let conn = rusqlite::Connection::open(&tmp)?;
-        let mut stmt =
-            conn.prepare("SELECT path, name, game_version, mod_loader, mod_loader_version FROM profiles")?;
+        let mut stmt = conn
+            .prepare("SELECT * FROM profiles")
+            .map_err(|e| anyhow::anyhow!("{e} (tables: {})", list_tables(&conn)))?;
+        // Look the columns up by name, so a changed layout gives a clear message
+        let cols: Vec<String> = stmt.column_names().into_iter().map(|c| c.to_lowercase()).collect();
+        let idx = |name: &str| cols.iter().position(|c| c == name);
+        let (Some(i_path), Some(i_name), Some(i_version)) = (idx("path"), idx("name"), idx("game_version")) else {
+            bail!("unexpected layout of the profiles table (columns: {})", cols.join(", "));
+        };
+        let (i_loader, i_loader_version) = (idx("mod_loader"), idx("mod_loader_version"));
         let rows = stmt.query_map([], |r| {
             Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, String>(3)?,
-                r.get::<_, Option<String>>(4)?,
+                r.get::<_, String>(i_path)?,
+                r.get::<_, String>(i_name)?,
+                r.get::<_, String>(i_version)?,
+                i_loader.and_then(|i| r.get::<_, Option<String>>(i).ok().flatten()),
+                i_loader_version.and_then(|i| r.get::<_, Option<String>>(i).ok().flatten()),
             ))
         })?;
         let mut out = Vec::new();
         for row in rows {
             let (path, name, mc_version, loader, loader_version) = row?;
             let dir = root.join("profiles").join(&path);
-            let loader = loader.to_lowercase();
+            let loader = loader.filter(|l| !l.is_empty()).unwrap_or_else(|| "vanilla".to_string()).to_lowercase();
             if !dir.is_dir() || !["vanilla", "fabric", "quilt", "forge", "neoforge"].contains(&loader.as_str()) {
                 continue;
             }
@@ -258,29 +275,134 @@ fn read_modrinth_db(root: &Path, db: &Path) -> Result<Vec<ExternalInstance>> {
     result
 }
 
-fn detect_modrinth_app() -> Vec<ExternalInstance> {
-    let Some(data) = data_root() else {
-        return Vec::new();
+/// Older Modrinth App versions wrote a `profile.json` into every profile folder.
+fn read_modrinth_profile_jsons(root: &Path) -> Vec<ExternalInstance> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(root.join("profiles")) else {
+        return out;
     };
-    for folder in ["ModrinthApp", "com.modrinth.theseus"] {
-        let root = data.join(folder);
-        let db = root.join("app.db");
-        if db.is_file() {
-            return read_modrinth_db(&root, &db).unwrap_or_default();
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        let Ok(text) = std::fs::read_to_string(dir.join("profile.json")) else {
+            continue;
+        };
+        let Ok(json) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        let meta = &json["metadata"];
+        let Some(mc_version) = meta["game_version"].as_str().map(str::to_string) else {
+            continue;
+        };
+        let loader = meta["loader"].as_str().unwrap_or("vanilla").to_lowercase();
+        if !["vanilla", "fabric", "quilt", "forge", "neoforge"].contains(&loader.as_str()) {
+            continue;
         }
+        // the loader version is a string or an object with an `id`
+        let loader_version = match &meta["loader_version"] {
+            Value::String(v) => Some(v.clone()),
+            Value::Object(o) => o.get("id").and_then(|v| v.as_str()).map(str::to_string),
+            _ => None,
+        };
+        let folder = entry.file_name().to_string_lossy().into_owned();
+        out.push(ExternalInstance {
+            name: meta["name"].as_str().map(str::to_string).unwrap_or(folder),
+            mc_version,
+            loader,
+            loader_version,
+            game_dir: game_dir_string(&dir),
+        });
     }
-    Vec::new()
+    out
 }
 
-/// Looks for other launchers on this computer (blocking, call it from a blocking thread).
-pub fn detect() -> Vec<ExternalLauncher> {
-    let mut found = Vec::new();
+/// Reads one Modrinth App data folder. The note says what is wrong when nothing was found.
+fn read_modrinth_root(root: &Path) -> (Vec<ExternalInstance>, Option<String>) {
+    let db = root.join("app.db");
+    let mut note = None;
+    if db.is_file() {
+        match read_modrinth_db(root, &db) {
+            Ok(list) if !list.is_empty() => return (list, None),
+            Ok(_) => note = Some("The database has no profile whose folder exists.".to_string()),
+            Err(e) => note = Some(format!("Could not read the database: {e:#}")),
+        }
+    }
+    let list = read_modrinth_profile_jsons(root);
+    if !list.is_empty() {
+        return (list, None);
+    }
+    (Vec::new(), note.or_else(|| Some("No profiles found in this folder.".to_string())))
+}
+
+fn detect_modrinth_app() -> ExternalLauncher {
+    let mut bases = Vec::new();
+    if let Some(d) = data_root() {
+        bases.push(d);
+    }
+    if cfg!(windows) {
+        if let Some(l) = std::env::var_os("LOCALAPPDATA") {
+            bases.push(PathBuf::from(l));
+        }
+    }
+    let candidates: Vec<PathBuf> = bases
+        .iter()
+        .flat_map(|b| ["ModrinthApp", "com.modrinth.theseus", "Modrinth App"].map(|n| b.join(n)))
+        .collect();
+
+    let mut note = None;
+    for root in candidates.iter().filter(|r| r.is_dir()) {
+        let (instances, why) = read_modrinth_root(root);
+        if !instances.is_empty() {
+            return ExternalLauncher { name: "Modrinth App".into(), instances, note: None };
+        }
+        note = why.map(|w| format!("{w} ({})", root.display()));
+    }
+    let note = note.unwrap_or_else(|| {
+        let looked: Vec<String> = candidates.iter().map(|c| c.display().to_string()).collect();
+        format!("Not found. Looked in: {}", looked.join(", "))
+    });
+    ExternalLauncher { name: "Modrinth App".into(), instances: Vec::new(), note: Some(note) }
+}
+
+/// A folder the user picked: it can be the data folder of any of the supported launchers.
+fn detect_folder(path: &Path) -> Vec<ExternalLauncher> {
+    let label = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+    let mut out = Vec::new();
+    if path.join("app.db").is_file() || path.join("profiles").is_dir() {
+        let (instances, note) = read_modrinth_root(path);
+        out.push(ExternalLauncher { name: format!("Modrinth App ({label})"), instances, note });
+    }
+    let mut mmc = detect_mmc(path);
+    if mmc.is_empty() && label == "instances" {
+        if let Some(parent) = path.parent() {
+            mmc = detect_mmc(parent);
+        }
+    }
+    if !mmc.is_empty() {
+        out.push(ExternalLauncher { name: format!("Prism / MultiMC ({label})"), instances: mmc, note: None });
+    }
+    let curse = detect_curseforge(path);
+    if !curse.is_empty() {
+        out.push(ExternalLauncher { name: format!("CurseForge ({label})"), instances: curse, note: None });
+    }
+    if out.is_empty() {
+        out.push(ExternalLauncher {
+            name: label,
+            instances: Vec::new(),
+            note: Some("No supported launcher data found in this folder.".to_string()),
+        });
+    }
+    out
+}
+
+/// Looks for other launchers on this computer, plus the folders the user picked
+/// (blocking, call it from a blocking thread).
+pub fn detect(extra: &[PathBuf]) -> Vec<ExternalLauncher> {
+    let mut found = vec![detect_modrinth_app()];
     let mut add = |name: &str, instances: Vec<ExternalInstance>| {
         if !instances.is_empty() {
-            found.push(ExternalLauncher { name: name.to_string(), instances });
+            found.push(ExternalLauncher { name: name.to_string(), instances, note: None });
         }
     };
-    add("Modrinth App", detect_modrinth_app());
     if let Some(root) = data_root() {
         add("Prism Launcher", detect_mmc(&root.join("PrismLauncher")));
         add("PolyMC", detect_mmc(&root.join("PolyMC")));
@@ -289,6 +411,9 @@ pub fn detect() -> Vec<ExternalLauncher> {
         add("CurseForge", detect_curseforge(&h.join("curseforge").join("minecraft").join("Instances")));
     }
     add("Minecraft Launcher", detect_vanilla());
+    for folder in extra {
+        found.extend(detect_folder(folder));
+    }
     found
 }
 
@@ -327,9 +452,9 @@ fn copy_all(src: &Path, dst: &Path) -> Result<()> {
 }
 
 /// Copies an instance of another launcher into a new Nyx instance. The original stays untouched.
-pub async fn import(dirs: &Dirs, launcher: &str, game_dir: &str) -> Result<Instance> {
+pub async fn import(dirs: &Dirs, launcher: &str, game_dir: &str, extra: Vec<PathBuf>) -> Result<Instance> {
     // Only instances that detection finds can be imported
-    let found = tokio::task::spawn_blocking(detect).await?;
+    let found = tokio::task::spawn_blocking(move || detect(&extra)).await?;
     let ext = found
         .into_iter()
         .filter(|l| l.name == launcher)

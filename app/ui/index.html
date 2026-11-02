@@ -1493,21 +1493,20 @@ $('#importPack').onclick = () => {
 $('#impClose').onclick = () => $('#importDialog').close();
 $('#impFile').onclick = () => { $('#importDialog').close(); importMrpackFile(); };
 $('#impBack').onclick = () => $('#importPack').onclick();
-$('#impLauncher').onclick = async () => {
+let impExtra = null; // a launcher folder the user picked
+
+async function showLaunchers() {
   $('#impChoice').style.display = 'none';
   $('#impLaunchers').style.display = 'block';
   $('#impBack').style.display = 'inline-block';
   const box = $('#impList');
   box.replaceChildren(el('p', { className: 'note', textContent: 'Looking for other launchers…' }));
   let launchers = [];
-  try { launchers = await invoke('detect_launchers'); } catch (e) { box.replaceChildren(el('p', { className: 'note', textContent: String(e) })); return; }
-  if (!launchers.length) {
-    box.replaceChildren(el('p', { className: 'note', textContent: 'No other launcher with instances was found. Use a .mrpack file instead.' }));
-    return;
-  }
+  try { launchers = await invoke('detect_launchers', { extra: impExtra }); } catch (e) { box.replaceChildren(el('p', { className: 'note', textContent: String(e) })); return; }
   box.replaceChildren();
   for (const l of launchers) {
     box.append(el('h4', { className: 'imp-h', textContent: `${l.name} (${l.instances.length})` }));
+    if (!l.instances.length && l.note) box.append(el('p', { className: 'note', textContent: l.note }));
     for (const i of l.instances) {
       const loader = i.loader === 'vanilla' ? 'Vanilla' : `${LOADER_NAMES[i.loader] || i.loader}${i.loader_version ? ' ' + i.loader_version : ''}`;
       box.append(el('div', { className: 'item' },
@@ -1519,12 +1518,23 @@ $('#impLauncher').onclick = async () => {
           className: 'primary small', textContent: 'Import',
           onclick: () => {
             $('#importDialog').close();
-            runImport(`Copying ${i.name}… this can take a while`, () => invoke('import_external', { launcher: l.name, gameDir: i.game_dir }));
+            runImport(`Copying ${i.name}… this can take a while`, () => invoke('import_external', { launcher: l.name, gameDir: i.game_dir, extra: impExtra }));
           },
         })));
     }
   }
-};
+  box.append(el('div', { style: 'margin-top:14px' },
+    el('button', {
+      className: 'm-btn', textContent: 'Choose a launcher folder…',
+      title: 'For launchers installed in a custom place: the data folder of the Modrinth App, the Prism/MultiMC folder or the CurseForge instances folder',
+      onclick: async () => {
+        let dir = null;
+        try { dir = await window.__TAURI__.dialog.open({ directory: true, multiple: false }); } catch (e) { setStatus(String(e), true); return; }
+        if (dir) { impExtra = dir; showLaunchers(); }
+      },
+    })));
+}
+$('#impLauncher').onclick = showLaunchers;
 
 let packTimer = null;
 async function searchPacks() {
