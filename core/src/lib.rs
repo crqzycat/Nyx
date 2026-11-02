@@ -11,6 +11,7 @@ pub mod install;
 pub mod instance;
 pub mod java;
 pub mod launch;
+pub mod launchers;
 pub mod loaders;
 pub mod manifest;
 pub mod modrinth;
@@ -21,6 +22,7 @@ pub mod profile;
 pub mod rules;
 pub mod secret_store;
 pub mod settings;
+pub mod skins;
 pub mod version;
 
 /// Shared HTTP client with a Nyx user agent.

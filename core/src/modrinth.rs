@@ -30,6 +30,15 @@ pub struct SearchHit {
 #[derive(Deserialize)]
 struct SearchResponse {
     hits: Vec<SearchHit>,
+    #[serde(default)]
+    total_hits: u64,
+}
+
+/// One page of search results and how many results there are in total.
+#[derive(Serialize, Debug, Clone)]
+pub struct SearchPage {
+    pub hits: Vec<SearchHit>,
+    pub total_hits: u64,
 }
 
 /// Searches projects of one type (`mod`, `resourcepack`, `shader`, `datapack`, `modpack`).
@@ -42,6 +51,24 @@ pub async fn search(
     loaders: Option<&[&str]>,
     offset: u32,
 ) -> Result<Vec<SearchHit>> {
+    Ok(search_page(client, query, project_type, mc_version, loaders, None, offset).await?.hits)
+}
+
+/// Like `search`, with the total number of results and a sort order
+/// (`relevance`, `downloads`, `follows`, `newest` or `updated`).
+pub async fn search_page(
+    client: &reqwest::Client,
+    query: &str,
+    project_type: &str,
+    mc_version: Option<&str>,
+    loaders: Option<&[&str]>,
+    sort: Option<&str>,
+    offset: u32,
+) -> Result<SearchPage> {
+    let sort = match sort {
+        Some(s @ ("relevance" | "downloads" | "follows" | "newest" | "updated")) => s,
+        _ => "relevance",
+    };
     let mut facets = vec![json!([format!("project_type:{project_type}")])];
     if let Some(v) = mc_version {
         facets.push(json!([format!("versions:{v}")]));
@@ -56,6 +83,7 @@ pub async fn search(
         .query(&[
             ("query", query.to_string()),
             ("facets", serde_json::Value::Array(facets).to_string()),
+            ("index", sort.to_string()),
             ("limit", "20".to_string()),
             ("offset", offset.to_string()),
         ])
@@ -64,7 +92,7 @@ pub async fn search(
         .error_for_status()?
         .json()
         .await?;
-    Ok(resp.hits)
+    Ok(SearchPage { hits: resp.hits, total_hits: resp.total_hits })
 }
 
 #[derive(Deserialize, Debug, Clone)]

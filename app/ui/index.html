@@ -253,7 +253,31 @@
   .m-banner .d { color:var(--dim); font-size:12px; }
   #dResults { margin-top:4px; }
   .m-chips select, .m-toolbar select { border-radius:10px; padding:8px 12px; display:inline-block; }
+  .head { width:38px; height:38px; border-radius:8px; image-rendering:pixelated; flex-shrink:0; background:var(--card); }
+  #avatar { border-radius:12px; overflow:hidden; }
+  #avatar .head, #avatar .acc-avatar { width:100%; height:100%; border-radius:0 !important; }
+  .acc-pop { position:fixed; left:80px; bottom:12px; width:300px; background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:12px; z-index:60; box-shadow:0 12px 40px rgba(0,0,0,.5); display:flex; flex-direction:column; gap:6px; }
+  .acc-pop[hidden] { display:none; }
+  .ap-label { color:var(--dim); font-size:12px; padding:2px 6px; }
+  .ap-row { display:flex; align-items:center; gap:10px; padding:6px; border-radius:12px; cursor:pointer; }
+  .ap-row:hover { background:var(--card); }
+  .ap-radio { width:16px; height:16px; border-radius:50%; border:2px solid var(--dim); flex-shrink:0; }
+  .ap-radio.on { border-color:var(--accent); background:radial-gradient(var(--accent) 45%, transparent 50%); }
+  .ap-row .head, .ap-row .acc-avatar { width:32px; height:32px; }
+  .ap-name { flex:1; min-width:0; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ap-add { background:var(--card); border:1px solid var(--line); text-align:left; }
+  .imp-choice { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .imp-card { display:flex; flex-direction:column; align-items:flex-start; gap:6px; text-align:left; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; color:var(--dim); font-size:12px; }
+  .imp-card strong { color:var(--text); font-size:14px; }
+  .imp-card:hover:not(:disabled) { border-color:var(--accent); background:var(--card); }
+  .imp-h { margin:12px 0 6px; font-size:13px; color:var(--accent2); }
+  .pager { display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin-top:14px; }
+  .pager button { min-width:34px; padding:6px 10px; }
+  .pager button.cur { background:var(--accent); color:var(--on-accent); }
+  .pager span { align-self:center; color:var(--dim); }
+  @media (max-width: 600px) { .imp-choice { grid-template-columns:1fr; } }
 </style>
+
 
 
 
@@ -313,6 +337,10 @@
       <div class="m-toolbar">
         <input id="dSearch" placeholder="Search Modrinth…">
         <select id="dVersion"><option value="">Any version</option></select>
+        <select id="dSort">
+          <option value="relevance">Relevance</option><option value="downloads">Downloads</option>
+          <option value="follows">Follows</option><option value="newest">Newest</option><option value="updated">Recently updated</option>
+        </select>
         <select id="dLoader">
           <option value="">Any loader</option><option value="fabric">Fabric</option><option value="quilt">Quilt</option>
           <option value="forge">Forge</option><option value="neoforge">NeoForge</option>
@@ -320,13 +348,14 @@
       </div>
       <div class="list" id="dResults"></div>
       <div style="margin-top:10px"><button class="m-btn" id="dMore" style="display:none">Load more</button></div>
+      <div class="pager" id="dPager"></div>
     </section>
 
     <section class="tab" id="tab-instances">
       <div class="tab-head">
         <h2>Instances</h2>
         <div class="actions">
-          <button id="importPack">Import .mrpack</button>
+          <button id="importPack">Import modpack</button>
           <button id="browsePacks">Browse modpacks</button>
         </div>
       </div>
@@ -611,6 +640,31 @@
   </div>
 </dialog>
 
+<div class="acc-pop" id="accPop" hidden></div>
+
+<dialog id="offlineDialog">
+  <div class="dbody">
+    <h3>Add offline account</h3>
+    <div class="note">Plays without a Mojang login: no skin and no online servers.</div>
+    <label>Player name <input id="offPopName" maxlength="16" placeholder="Steve"></label>
+    <div class="row"><button id="offPopCancel">Cancel</button><button class="primary" id="offPopAdd">Add</button></div>
+  </div>
+</dialog>
+
+<dialog id="importDialog" class="wide">
+  <div class="dbody">
+    <h3>Import modpack</h3>
+    <div class="imp-choice" id="impChoice">
+      <button class="imp-card" id="impFile"><strong>From a .mrpack file</strong><span>A Modrinth modpack file from your computer.</span></button>
+      <button class="imp-card" id="impLauncher"><strong>From another launcher</strong><span>Copy instances of the Modrinth App, Prism Launcher, PolyMC, CurseForge or the Minecraft launcher.</span></button>
+    </div>
+    <div id="impLaunchers" style="display:none">
+      <div class="list" id="impList"></div>
+    </div>
+    <div class="row"><button id="impBack" style="display:none">Back</button><button id="impClose">Close</button></div>
+  </div>
+</dialog>
+
 <dialog id="installDialog" class="wide">
   <div class="dbody">
     <h3 id="idTitle"></h3>
@@ -687,7 +741,6 @@ function showTab(name) {
   document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === (['detail', 'mdetail'].includes(name) ? 'instances' : name)));
 }
 document.querySelectorAll('.nav-btn').forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
-$('#avatar').onclick = () => { showTab('settings'); document.querySelector('.stab[data-set=account]').click(); };
 
 // In-app replacement for window.confirm(). Resolves to true only for the confirm button.
 function confirmDialog(title, text, okLabel = 'Remove') {
@@ -837,18 +890,67 @@ async function remove(i) {
   refresh();
 }
 
-async function showAccount() {
-  let list = [];
-  try { list = await invoke('list_accounts'); } catch (e) { /* ignore */ }
+// Heads of the accounts, cut out of the skins. uuid -> data URL
+const heads = {};
+let accountList = [];
+
+// A plain Steve-like face for offline accounts and accounts without a custom skin
+function defaultHead() {
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d');
+    const palette = { H: '#3b2a1a', S: '#c58c6b', W: '#ffffff', B: '#4b3f9e', N: '#8a5a44', M: '#5a3d2c' };
+    const rows = ['HHHHHHHH', 'HHHHHHHH', 'HSSSSSSH', 'SSSSSSSS', 'SWBSSBWS', 'SSSSSSSS', 'SSSNNSSS', 'SSMMMMSS'];
+    rows.forEach((row, y) => [...row].forEach((ch, x) => { g.fillStyle = palette[ch]; g.fillRect(x * 8, y * 8, 8, 8); }));
+    return c.toDataURL();
+  } catch (e) { return ''; }
+}
+
+function cropHead(skinUrl) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const c = document.createElement('canvas');
+        c.width = c.height = 64;
+        const g = c.getContext('2d');
+        g.imageSmoothingEnabled = false;
+        g.drawImage(img, 8, 8, 8, 8, 0, 0, 64, 64);
+        g.drawImage(img, 40, 8, 8, 8, 0, 0, 64, 64); // hat layer
+        resolve(c.toDataURL());
+      } catch (e) { resolve(defaultHead()); }
+    };
+    img.onerror = () => resolve(defaultHead());
+    img.src = skinUrl;
+  });
+}
+
+async function loadHead(a) {
+  if (heads[a.uuid] !== undefined) return false;
+  let url = null;
+  if (a.kind === 'microsoft') { try { url = await invoke('get_skin', { uuid: a.uuid }); } catch (e) { /* default head */ } }
+  heads[a.uuid] = url ? await cropHead(url) : defaultHead();
+  return true;
+}
+
+function headEl(a) {
+  const src = heads[a.uuid];
+  if (src) return el('img', { className: 'head', src });
+  return el('div', { className: 'icon acc-avatar', textContent: a.name[0].toUpperCase() });
+}
+
+function renderAccounts() {
+  const list = accountList;
   const active = list.find((a) => a.active);
-  $('#avatar').textContent = active ? active.name[0].toUpperCase() : '?';
-  $('#avatar').title = active ? `${active.name}: click to manage accounts` : 'No account yet';
+  $('#avatar').replaceChildren(active ? headEl(active) : '?');
+  $('#avatar').title = active ? `${active.name}: switch account` : 'No account yet';
   const box = $('#accountList');
   box.replaceChildren();
   if (!list.length) box.append(el('p', { className: 'note', textContent: 'No account yet. Without one the game starts offline as "Player".' }));
   for (const a of list) {
     box.append(el('div', { className: 'item' },
-      el('div', { className: 'icon acc-avatar', textContent: a.name[0].toUpperCase() }),
+      headEl(a),
       el('div', { className: 'grow' },
         el('div', { className: 't', textContent: a.name }),
         el('div', { className: 'd', textContent: (a.kind === 'microsoft' ? 'Microsoft' : 'Offline') + (a.needs_login ? ' · sign in again' : '') })),
@@ -859,7 +961,51 @@ async function showAccount() {
   }
   const home = $('#homeTitle');
   if (home) home.textContent = active ? `Welcome back, ${active.name}` : 'Welcome back';
+  if (!$('#accPop').hidden) renderAccPop();
 }
+
+async function showAccount() {
+  try { accountList = await invoke('list_accounts'); } catch (e) { accountList = []; }
+  renderAccounts();
+  const results = await Promise.all(accountList.map(loadHead));
+  if (results.some(Boolean)) renderAccounts(); // heads arrived
+}
+
+// Quick account switcher at the bottom left
+function renderAccPop() {
+  const pop = $('#accPop');
+  pop.replaceChildren(
+    el('div', { className: 'ap-label', textContent: 'Playing as' }),
+    ...accountList.map((a) => el('div', { className: 'ap-row', onclick: () => useAccount(a.id) },
+      el('span', { className: 'ap-radio' + (a.active ? ' on' : '') }),
+      headEl(a),
+      el('span', { className: 'ap-name', textContent: a.name }),
+      el('button', { className: 'm-icon-btn del', title: 'Remove', onclick: (e) => { e.stopPropagation(); removeAccount(a); } }, svg(ICON_TRASH)))),
+    ...(accountList.length ? [] : [el('div', { className: 'note', textContent: 'No account yet.' })]),
+    el('button', { className: 'ap-add', textContent: '+ Add Microsoft account', onclick: () => { pop.hidden = true; addMicrosoftAccount(); } }),
+    el('button', { className: 'ap-add', textContent: '+ Add offline account', onclick: () => { pop.hidden = true; $('#offPopName').value = ''; $('#offlineDialog').showModal(); } }),
+    el('button', { className: 'link', textContent: 'Manage accounts', onclick: () => { pop.hidden = true; showTab('settings'); document.querySelector('.stab[data-set=account]').click(); } }));
+}
+
+$('#avatar').onclick = () => {
+  const pop = $('#accPop');
+  if (pop.hidden) { renderAccPop(); pop.hidden = false; } else pop.hidden = true;
+};
+document.addEventListener('mousedown', (e) => {
+  const pop = $('#accPop');
+  if (!pop.hidden && !pop.contains(e.target) && !$('#avatar').contains(e.target)) pop.hidden = true;
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#accPop').hidden = true; });
+
+$('#offPopCancel').onclick = () => $('#offlineDialog').close();
+$('#offPopAdd').onclick = async () => {
+  try {
+    await invoke('add_offline_account', { name: $('#offPopName').value });
+    setStatus('Offline account added');
+    $('#offlineDialog').close();
+  } catch (e) { setStatus(String(e), true); }
+  showAccount();
+};
 
 async function useAccount(id) {
   try { await invoke('set_active_account', { id }); } catch (e) { setStatus(String(e), true); }
@@ -873,14 +1019,15 @@ async function removeAccount(a) {
   showAccount();
 }
 
-$('#addMs').onclick = async () => {
+async function addMicrosoftAccount() {
   try {
     await invoke('login');
     setStatus('Account added');
   } catch (e) { setStatus(String(e), true); }
   $('#loginDialog').close();
   showAccount();
-};
+}
+$('#addMs').onclick = addMicrosoftAccount;
 
 $('#addOffline').onclick = async () => {
   try {
@@ -1329,12 +1476,54 @@ async function runImport(label, fn) {
   refresh();
 }
 
-$('#importPack').onclick = async () => {
+async function importMrpackFile() {
   let path = null;
   try {
     path = await window.__TAURI__.dialog.open({ multiple: false, filters: [{ name: 'Modrinth modpack', extensions: ['mrpack'] }] });
   } catch (e) { setStatus(String(e), true); return; }
   if (path) runImport('Importing modpack…', () => invoke('import_modpack', { path }));
+}
+
+$('#importPack').onclick = () => {
+  $('#impChoice').style.display = 'grid';
+  $('#impLaunchers').style.display = 'none';
+  $('#impBack').style.display = 'none';
+  $('#importDialog').showModal();
+};
+$('#impClose').onclick = () => $('#importDialog').close();
+$('#impFile').onclick = () => { $('#importDialog').close(); importMrpackFile(); };
+$('#impBack').onclick = () => $('#importPack').onclick();
+$('#impLauncher').onclick = async () => {
+  $('#impChoice').style.display = 'none';
+  $('#impLaunchers').style.display = 'block';
+  $('#impBack').style.display = 'inline-block';
+  const box = $('#impList');
+  box.replaceChildren(el('p', { className: 'note', textContent: 'Looking for other launchers…' }));
+  let launchers = [];
+  try { launchers = await invoke('detect_launchers'); } catch (e) { box.replaceChildren(el('p', { className: 'note', textContent: String(e) })); return; }
+  if (!launchers.length) {
+    box.replaceChildren(el('p', { className: 'note', textContent: 'No other launcher with instances was found. Use a .mrpack file instead.' }));
+    return;
+  }
+  box.replaceChildren();
+  for (const l of launchers) {
+    box.append(el('h4', { className: 'imp-h', textContent: `${l.name} (${l.instances.length})` }));
+    for (const i of l.instances) {
+      const loader = i.loader === 'vanilla' ? 'Vanilla' : `${LOADER_NAMES[i.loader] || i.loader}${i.loader_version ? ' ' + i.loader_version : ''}`;
+      box.append(el('div', { className: 'item' },
+        el('div', { className: 'icon home-icon', style: coverStyle(i.name), textContent: (i.name[0] || '?').toUpperCase() }),
+        el('div', { className: 'grow' },
+          el('div', { className: 't', textContent: i.name }),
+          el('div', { className: 'd', textContent: `${i.mc_version} · ${loader}` })),
+        el('button', {
+          className: 'primary small', textContent: 'Import',
+          onclick: () => {
+            $('#importDialog').close();
+            runImport(`Copying ${i.name}… this can take a while`, () => invoke('import_external', { launcher: l.name, gameDir: i.game_dir }));
+          },
+        })));
+    }
+  }
 };
 
 let packTimer = null;
@@ -1361,7 +1550,11 @@ async function searchPacks() {
       },
     }))));
 }
-$('#browsePacks').onclick = () => { $('#packDialog').showModal(); searchPacks(); };
+$('#browsePacks').onclick = () => {
+  if (layout() === 'modern') { showTab('discover'); setDiscoverType('modpack'); return; }
+  $('#packDialog').showModal();
+  searchPacks();
+};
 $('#packClose').onclick = () => $('#packDialog').close();
 $('#packSearch').oninput = () => {
   clearTimeout(packTimer);
@@ -2267,7 +2460,7 @@ async function loadHomePacks() {
   const box = $('#homePacks');
   let hits = [];
   try {
-    hits = await invoke('discover_search', { projectType: 'modpack', query: '', mcVersion: null, loader: null, offset: 0 });
+    hits = (await invoke('discover_search', { projectType: 'modpack', query: '', mcVersion: null, loader: null, sort: null, offset: 0 })).hits;
   } catch (e) {
     box.replaceChildren(el('p', { className: 'note', textContent: 'Could not load modpacks. Are you offline?' }));
     return;
@@ -2319,7 +2512,8 @@ $('#homeCheck').onclick = async () => {
 };
 
 // ---------- Discover ----------
-const D = { type: 'mod', offset: 0, token: 0, timer: null, ready: false };
+const PAGE = 20;
+const D = { type: 'mod', page: 1, offset: 0, total: 0, token: 0, timer: null, ready: false };
 
 async function initDiscover() {
   if (D.ready) return;
@@ -2335,41 +2529,66 @@ function setDiscoverType(type) {
   D.type = type;
   document.querySelectorAll('#dTypes .m-chip').forEach((c) => c.classList.toggle('active', c.dataset.t === type));
   $('#dLoader').style.display = type === 'mod' || type === 'modpack' ? 'inline-block' : 'none';
+  D.page = 1;
   discoverSearch(false);
 }
 document.querySelectorAll('#dTypes .m-chip').forEach((c) => (c.onclick = () => setDiscoverType(c.dataset.t)));
-$('#dVersion').onchange = () => discoverSearch(false);
-$('#dLoader').onchange = () => discoverSearch(false);
+for (const id of ['#dVersion', '#dLoader', '#dSort']) $(id).onchange = () => { D.page = 1; discoverSearch(false); };
 $('#dSearch').oninput = () => {
   clearTimeout(D.timer);
-  D.timer = setTimeout(() => discoverSearch(false), 350);
+  D.timer = setTimeout(() => { D.page = 1; discoverSearch(false); }, 350);
 };
 $('#dMore').onclick = () => discoverSearch(true);
 
+// Modern layout: numbered pages like on Modrinth. Classic layout: "Load more".
+function renderPager() {
+  const box = $('#dPager');
+  box.replaceChildren();
+  const last = Math.max(1, Math.ceil(Math.min(D.total, 9900) / PAGE));
+  if (last <= 1) return;
+  const go = (n) => { D.page = n; discoverSearch(false); $('#dResults').scrollTop = 0; };
+  box.append(el('button', { className: 'm-btn', textContent: '‹', disabled: D.page === 1, onclick: () => go(D.page - 1) }));
+  const shown = [...new Set([1, last, ...[-2, -1, 0, 1, 2].map((d) => D.page + d)])].filter((n) => n >= 1 && n <= last).sort((a, b) => a - b);
+  let prev = 0;
+  for (const n of shown) {
+    if (n - prev > 1) box.append(el('span', { textContent: '…' }));
+    box.append(el('button', { className: 'm-btn' + (n === D.page ? ' cur' : ''), textContent: String(n), onclick: () => go(n) }));
+    prev = n;
+  }
+  box.append(el('button', { className: 'm-btn', textContent: '›', disabled: D.page === last, onclick: () => go(D.page + 1) }));
+}
+
 async function discoverSearch(more) {
   const token = ++D.token;
-  if (!more) { D.offset = 0; $('#dResults').replaceChildren(el('p', { className: 'note', textContent: 'Searching…' })); }
-  let hits = [];
+  const modern = layout() === 'modern';
+  if (!modern && !more) D.offset = 0;
+  const offset = modern ? (D.page - 1) * PAGE : D.offset;
+  if (!more) $('#dResults').replaceChildren(el('p', { className: 'note', textContent: 'Searching…' }));
+  let res;
   try {
-    hits = await invoke('discover_search', {
+    res = await invoke('discover_search', {
       projectType: D.type,
       query: $('#dSearch').value.trim(),
       mcVersion: $('#dVersion').value || null,
       loader: $('#dLoader').value || null,
-      offset: D.offset,
+      sort: $('#dSort').value || null,
+      offset,
     });
   } catch (e) {
     if (token === D.token) $('#dResults').replaceChildren(el('p', { className: 'note', textContent: String(e) }));
     return;
   }
   if (token !== D.token) return;
+  const hits = res.hits;
+  D.total = res.total_hits;
   D.offset += hits.length;
   const box = $('#dResults');
   if (!more) box.replaceChildren();
   if (!hits.length && !more) box.append(el('p', { className: 'note', textContent: 'Nothing found.' }));
   const onInstall = D.type === 'modpack' ? installModpackFrom : (h) => openInstallDialog(h, D.type);
   for (const h of hits) box.append(hitRow(h, D.type, onInstall));
-  $('#dMore').style.display = hits.length >= 20 ? 'inline-block' : 'none';
+  $('#dMore').style.display = !modern && hits.length >= PAGE ? 'inline-block' : 'none';
+  if (modern) renderPager(); else $('#dPager').replaceChildren();
 }
 
 // Which instance gets the project?

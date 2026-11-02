@@ -3,6 +3,7 @@
 use nyx_core::{
     accounts::{self, Identity, Store},
     http_client,
+    launchers,
     instance::{launch_instance, Auth, Instance, Loader},
     files::{self, FileEntry, WorldInfo},
     loaders,
@@ -12,6 +13,7 @@ use nyx_core::{
     mods::{self, InstalledMod, Kind, ModEntry, UpdateInfo, VersionInfo},
     paths::Dirs,
     settings::Settings,
+    skins,
 };
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
@@ -608,8 +610,9 @@ async fn discover_search(
     query: String,
     mc_version: Option<String>,
     loader: Option<String>,
+    sort: Option<String>,
     offset: u32,
-) -> Result<Vec<SearchHit>, String> {
+) -> Result<modrinth::SearchPage, String> {
     const TYPES: [&str; 5] = ["mod", "modpack", "resourcepack", "shader", "datapack"];
     if !TYPES.contains(&project_type.as_str()) {
         return Err("unknown project type".into());
@@ -619,7 +622,7 @@ async fn discover_search(
     } else {
         None
     };
-    modrinth::search(&state.client, &query, &project_type, mc_version.as_deref(), loaders, offset)
+    modrinth::search_page(&state.client, &query, &project_type, mc_version.as_deref(), loaders, sort.as_deref(), offset)
         .await
         .map_err(err)
 }
@@ -645,6 +648,31 @@ async fn update_modpack(app: AppHandle, state: State<'_, AppState>, id: String) 
     })
     .await
     .map_err(err)
+}
+
+/// The skin of an account as a `data:` URL, if it has a custom one.
+#[tauri::command]
+async fn get_skin(state: State<'_, AppState>, uuid: String) -> Result<Option<String>, String> {
+    Ok(skins::skin_png(&state.client, &state.dirs, &uuid)
+        .await
+        .ok()
+        .map(|bytes| nyx_core::instance::data_url("image/png", &bytes)))
+}
+
+/// Instances of other launchers on this computer.
+#[tauri::command]
+async fn detect_launchers() -> Result<Vec<launchers::ExternalLauncher>, String> {
+    tokio::task::spawn_blocking(launchers::detect).await.map_err(err)
+}
+
+/// Copies an instance of another launcher into a new Nyx instance.
+#[tauri::command]
+async fn import_external(
+    state: State<'_, AppState>,
+    launcher: String,
+    game_dir: String,
+) -> Result<Instance, String> {
+    launchers::import(&state.dirs, &launcher, &game_dir).await.map_err(err)
 }
 
 /// Kills the running game of this instance.
@@ -777,6 +805,9 @@ fn main() {
             remove_account,
             login,
             discover_search,
+            get_skin,
+            detect_launchers,
+            import_external,
             check_modpack_update,
             update_modpack,
             play,
