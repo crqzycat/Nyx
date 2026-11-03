@@ -27,6 +27,8 @@ pub struct ExternalLauncher {
     pub instances: Vec<ExternalInstance>,
     /// Why there are no instances (not found, unreadable, ...), shown to the user
     pub note: Option<String>,
+    /// Found in a folder the user picked (shown even without instances)
+    pub custom: bool,
 }
 
 fn home() -> Option<PathBuf> {
@@ -221,14 +223,14 @@ fn read_modrinth_db(root: &Path, db: &Path) -> Result<Vec<ExternalInstance>> {
     // Work on a copy: the app may be running and holds the file open
     let tmp = std::env::temp_dir().join("nyx-modrinth-app.db");
     std::fs::copy(db, &tmp)?;
-    for suffix in ["-wal", "-shm"] {
-        let src = PathBuf::from(format!("{}{suffix}", db.display()));
-        let dst = PathBuf::from(format!("{}{suffix}", tmp.display()));
-        if src.is_file() {
-            let _ = std::fs::copy(&src, &dst);
-        } else {
-            let _ = std::fs::remove_file(&dst);
-        }
+    // the write-ahead log holds the newest changes; the -shm index is rebuilt by SQLite and must not be copied
+    let _ = std::fs::remove_file(PathBuf::from(format!("{}-shm", tmp.display())));
+    let wal_src = PathBuf::from(format!("{}-wal", db.display()));
+    let wal_dst = PathBuf::from(format!("{}-wal", tmp.display()));
+    if wal_src.is_file() {
+        let _ = std::fs::copy(&wal_src, &wal_dst);
+    } else {
+        let _ = std::fs::remove_file(&wal_dst);
     }
     let result = (|| -> Result<Vec<ExternalInstance>> {
         let conn = rusqlite::Connection::open(&tmp)?;
@@ -252,9 +254,14 @@ fn read_modrinth_db(root: &Path, db: &Path) -> Result<Vec<ExternalInstance>> {
             ))
         })?;
         let mut out = Vec::new();
+        let (mut total, mut sample_missing) = (0, None);
         for row in rows {
             let (path, name, mc_version, loader, loader_version) = row?;
+            total += 1;
             let dir = root.join("profiles").join(&path);
+            if !dir.is_dir() && sample_missing.is_none() {
+                sample_missing = Some(dir.display().to_string());
+            }
             let loader = loader.filter(|l| !l.is_empty()).unwrap_or_else(|| "vanilla".to_string()).to_lowercase();
             if !dir.is_dir() || !["vanilla", "fabric", "quilt", "forge", "neoforge"].contains(&loader.as_str()) {
                 continue;
@@ -267,12 +274,19 @@ fn read_modrinth_db(root: &Path, db: &Path) -> Result<Vec<ExternalInstance>> {
                 game_dir: game_dir_string(&dir),
             });
         }
+        if out.is_empty() {
+            match (total, sample_missing) {
+                (0, _) => bail!("the database contains no profiles"),
+                (n, Some(missing)) => bail!("{n} profile(s) in the database, but their folders are missing (looked for {missing})"),
+                (n, None) => bail!("{n} profile(s) in the database, but none uses a supported mod loader"),
+            }
+        }
         Ok(out)
     })();
     for suffix in ["", "-wal", "-shm"] {
         let _ = std::fs::remove_file(PathBuf::from(format!("{}{suffix}", tmp.display())));
     }
-    result
+    result.map_err(|e| e.context("could not read the Modrinth App database"))
 }
 
 /// Older Modrinth App versions wrote a `profile.json` into every profile folder.
@@ -322,8 +336,8 @@ fn read_modrinth_root(root: &Path) -> (Vec<ExternalInstance>, Option<String>) {
     if db.is_file() {
         match read_modrinth_db(root, &db) {
             Ok(list) if !list.is_empty() => return (list, None),
-            Ok(_) => note = Some("The database has no profile whose folder exists.".to_string()),
-            Err(e) => note = Some(format!("Could not read the database: {e:#}")),
+            Ok(_) => {}
+            Err(e) => note = Some(format!("{e:#}")),
         }
     }
     let list = read_modrinth_profile_jsons(root);
@@ -352,7 +366,7 @@ fn detect_modrinth_app() -> ExternalLauncher {
     for root in candidates.iter().filter(|r| r.is_dir()) {
         let (instances, why) = read_modrinth_root(root);
         if !instances.is_empty() {
-            return ExternalLauncher { name: "Modrinth App".into(), instances, note: None };
+            return ExternalLauncher { name: "Modrinth App".into(), instances, note: None, custom: false };
         }
         note = why.map(|w| format!("{w} ({})", root.display()));
     }
@@ -360,7 +374,7 @@ fn detect_modrinth_app() -> ExternalLauncher {
         let looked: Vec<String> = candidates.iter().map(|c| c.display().to_string()).collect();
         format!("Not found. Looked in: {}", looked.join(", "))
     });
-    ExternalLauncher { name: "Modrinth App".into(), instances: Vec::new(), note: Some(note) }
+    ExternalLauncher { name: "Modrinth App".into(), instances: Vec::new(), note: Some(note), custom: false }
 }
 
 /// A folder the user picked: it can be the data folder of any of the supported launchers.
@@ -369,7 +383,7 @@ fn detect_folder(path: &Path) -> Vec<ExternalLauncher> {
     let mut out = Vec::new();
     if path.join("app.db").is_file() || path.join("profiles").is_dir() {
         let (instances, note) = read_modrinth_root(path);
-        out.push(ExternalLauncher { name: format!("Modrinth App ({label})"), instances, note });
+        out.push(ExternalLauncher { name: format!("Modrinth App ({label})"), instances, note, custom: true });
     }
     let mut mmc = detect_mmc(path);
     if mmc.is_empty() && label == "instances" {
@@ -378,17 +392,18 @@ fn detect_folder(path: &Path) -> Vec<ExternalLauncher> {
         }
     }
     if !mmc.is_empty() {
-        out.push(ExternalLauncher { name: format!("Prism / MultiMC ({label})"), instances: mmc, note: None });
+        out.push(ExternalLauncher { name: format!("Prism / MultiMC ({label})"), instances: mmc, note: None, custom: true });
     }
     let curse = detect_curseforge(path);
     if !curse.is_empty() {
-        out.push(ExternalLauncher { name: format!("CurseForge ({label})"), instances: curse, note: None });
+        out.push(ExternalLauncher { name: format!("CurseForge ({label})"), instances: curse, note: None, custom: true });
     }
     if out.is_empty() {
         out.push(ExternalLauncher {
             name: label,
             instances: Vec::new(),
             note: Some("No supported launcher data found in this folder.".to_string()),
+            custom: true,
         });
     }
     out
@@ -400,7 +415,7 @@ pub fn detect(extra: &[PathBuf]) -> Vec<ExternalLauncher> {
     let mut found = vec![detect_modrinth_app()];
     let mut add = |name: &str, instances: Vec<ExternalInstance>| {
         if !instances.is_empty() {
-            found.push(ExternalLauncher { name: name.to_string(), instances, note: None });
+            found.push(ExternalLauncher { name: name.to_string(), instances, note: None, custom: false });
         }
     };
     if let Some(root) = data_root() {
@@ -479,4 +494,42 @@ pub async fn import(dirs: &Dirs, launcher: &str, game_dir: &str, extra: Vec<Path
         return Err(e);
     }
     Ok(instance)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Reads a real Modrinth App folder and prints what Nyx finds there.
+    ///
+    /// `cargo test -p nyx-core modrinth_folder -- --ignored --nocapture`
+    ///
+    /// Another folder: set the environment variable `NYX_TEST_MODRINTH_DIR`.
+    #[test]
+    #[ignore]
+    fn modrinth_folder() {
+        let dir = std::env::var("NYX_TEST_MODRINTH_DIR")
+            .unwrap_or_else(|_| r"C:\Users\crqzycat\AppData\Roaming\ModrinthApp".to_string());
+        let (instances, note) = read_modrinth_root(Path::new(&dir));
+        println!("folder: {dir}");
+        println!("note: {note:?}");
+        for i in &instances {
+            println!("{} | {} | {} {:?} | {}", i.name, i.mc_version, i.loader, i.loader_version, i.game_dir);
+        }
+        assert!(!instances.is_empty(), "no instances found: {note:?}");
+    }
+
+    /// Everything the import dialog would show.
+    ///
+    /// `cargo test -p nyx-core all_launchers -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn all_launchers() {
+        for l in detect(&[]) {
+            println!("{} ({} instances) note: {:?}", l.name, l.instances.len(), l.note);
+            for i in &l.instances {
+                println!("   {} | {} | {} {:?}", i.name, i.mc_version, i.loader, i.loader_version);
+            }
+        }
+    }
 }

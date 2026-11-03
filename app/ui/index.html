@@ -1504,7 +1504,11 @@ async function showLaunchers() {
   let launchers = [];
   try { launchers = await invoke('detect_launchers', { extra: impExtra }); } catch (e) { box.replaceChildren(el('p', { className: 'note', textContent: String(e) })); return; }
   box.replaceChildren();
-  for (const l of launchers) {
+  // launchers without instances stay hidden (except folders the user picked); "Why?" explains them
+  const shown = launchers.filter((l) => l.instances.length || l.custom);
+  const hidden = launchers.filter((l) => !l.instances.length && !l.custom && l.note);
+  if (!shown.length) box.append(el('p', { className: 'note', textContent: 'No other launcher with instances was found. Use a .mrpack file, or choose the folder of your launcher below.' }));
+  for (const l of shown) {
     box.append(el('h4', { className: 'imp-h', textContent: `${l.name} (${l.instances.length})` }));
     if (!l.instances.length && l.note) box.append(el('p', { className: 'note', textContent: l.note }));
     for (const i of l.instances) {
@@ -1522,6 +1526,10 @@ async function showLaunchers() {
           },
         })));
     }
+  }
+  if (hidden.length) {
+    const details = el('div', { className: 'note', style: 'display:none;margin-top:8px' }, ...hidden.map((l) => el('div', { textContent: `${l.name}: ${l.note}` })));
+    box.append(el('button', { className: 'link', style: 'margin-top:10px', textContent: 'Why is a launcher missing?', onclick: () => { details.style.display = details.style.display === 'none' ? 'block' : 'none'; } }), details);
   }
   box.append(el('div', { style: 'margin-top:14px' },
     el('button', {
