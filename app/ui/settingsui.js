@@ -1,0 +1,432 @@
+// The settings pages. Every control reads and writes one path in settings.json.
+
+const SET_TABS = [['account', 'Account'], ['skins', 'Skins'], ['general', 'General'], ['appearance', 'Appearance'], ['layout', 'Interface'], ['behavior', 'Behavior'], ['shortcuts', 'Shortcuts'], ['backup', 'Backup']];
+let settingsTab = 'account';
+
+function buildSettingsTabs() {
+  if ($('#setTabs').children.length) return;
+  $('#setTabs').replaceChildren(...SET_TABS.map(([id, label]) => {
+    const b = el('button', { className: 'stab', textContent: label, onclick: () => showSettingsTab(id) });
+    b.dataset.set = id;
+    return b;
+  }));
+}
+
+function onSettingsShown() {
+  buildSettingsTabs();
+  showSettingsTab(settingsTab);
+}
+
+function showSettingsTab(name) {
+  buildSettingsTabs();
+  settingsTab = name;
+  document.querySelectorAll('#setTabs .stab').forEach((b) => b.classList.toggle('active', b.dataset.set === name));
+  for (const [id] of SET_TABS) $('#set-' + id).style.display = id === name ? 'block' : 'none';
+  const build = { appearance: buildAppearance, layout: buildInterface, behavior: buildBehavior, shortcuts: buildShortcuts, backup: buildBackup }[name];
+  if (build) build($('#set-' + name));
+  if (name === 'general') loadGeneral();
+  if (name === 'skins') loadSkins();
+  if (name === 'account') showAccount();
+}
+
+// ---------- control helpers ----------
+const panel = (title, ...kids) => el('div', { className: 'panel' }, el('h3', { textContent: title }), ...kids);
+const ctl = (label, input, hint) => el('div', { className: 'ctl' }, el('div', { className: 'l' }, el('span', { textContent: label }), ...(hint ? [el('small', { textContent: hint })] : [])), input);
+
+function sw(path, after) {
+  return el('label', { className: 'switch' },
+    el('input', { type: 'checkbox', checked: !!getPath(path), onchange: (e) => { setCfg(path, e.target.checked); after && after(e.target.checked); } }),
+    el('span', { className: 'slider' }));
+}
+const swCtl = (label, path, after, hint) => ctl(label, sw(path, after), hint);
+
+function selCtl(label, path, options, after, hint) {
+  const s = el('select', { onchange: (e) => { setCfg(path, e.target.value); after && after(e.target.value); } },
+    ...options.map(([v, l]) => el('option', { value: v, textContent: l })));
+  s.value = String(getPath(path));
+  return ctl(label, s, hint);
+}
+
+// Range with a live value. `live` = apply while dragging, otherwise when released.
+function rangeCtl(label, path, { min, max, step = 1, fmt = (v) => v, live = true }, after) {
+  const out = el('span', { textContent: fmt(getPath(path)) });
+  const input = el('input', { type: 'range', min, max, step, value: getPath(path) });
+  input.oninput = () => { out.textContent = fmt(+input.value); if (live) { setCfg(path, +input.value); after && after(); } };
+  if (!live) input.onchange = () => { setCfg(path, +input.value); after && after(); };
+  return ctl(label, el('div', { className: 'range' }, input, out));
+}
+
+// Reorderable list with a visibility switch for each entry.
+function orderList(path, ids, labelOf, { locked = [], after } = {}) {
+  const box = el('div', { className: 'orderlist' });
+  const render = () => {
+    const list = normalizeList(getPath(path), ids);
+    setPath(path, list);
+    box.replaceChildren(...list.map((e, k) => {
+      const lock = locked.includes(e.id);
+      const move = (d) => { const j = k + d; if (j < 0 || j >= list.length) return; [list[k], list[j]] = [list[j], list[k]]; setCfg(path, list); render(); after && after(); };
+      return el('div', { className: 'orow' + (e.visible ? '' : ' off') },
+        el('span', { className: 'grow', textContent: labelOf(e.id) }),
+        el('button', { className: 'm-icon-btn', textContent: '▲', title: 'Move up', disabled: k === 0, onclick: () => move(-1) }),
+        el('button', { className: 'm-icon-btn', textContent: '▼', title: 'Move down', disabled: k === list.length - 1, onclick: () => move(1) }),
+        el('label', { className: 'switch', title: lock ? 'This entry always stays visible' : '' },
+          el('input', { type: 'checkbox', checked: e.visible, disabled: lock, onchange: (ev) => { e.visible = ev.target.checked; setCfg(path, list); render(); after && after(); } }),
+          el('span', { className: 'slider' })));
+    }));
+  };
+  render();
+  return box;
+}
+
+function checkGroup(path, options, after) {
+  return el('div', { style: 'display:flex;gap:16px;flex-wrap:wrap' }, ...options.map(([v, l]) => el('label', { className: 'check' },
+    el('input', { type: 'checkbox', checked: getPath(path).includes(v), onchange: (e) => {
+      const cur = getPath(path).filter((x) => x !== v);
+      if (e.target.checked) cur.push(v);
+      setCfg(path, options.map(([o]) => o).filter((o) => cur.includes(o)));
+      after && after();
+    } }), el('span', { textContent: l }))));
+}
+
+// ---------- appearance ----------
+function buildAppearance(box) {
+  const a = () => S.data.appearance;
+  const reapply = () => applyAppearance();
+  const rebuild = () => buildAppearance(box);
+
+  // themes
+  const cards = el('div', { className: 'theme-cards five' });
+  const selected = a().followSystem || a().theme === 'system' ? 'system' : a().theme;
+  const swatch = (t) => {
+    const s = el('div', { className: 'tc-sw' }, ...[t.colors.bg, t.colors.panel, t.colors.card, t.colors.accent].map((c) => { const i = el('i'); i.style.background = c; return i; }));
+    return s;
+  };
+  const addCard = (th, custom) => {
+    const sys = th.id === 'system';
+    const c = el('div', { className: 'theme-card' + (selected === th.id ? ' active' : ''), tabIndex: 0, role: 'button', onclick: () => selectTheme(th.id) },
+      sys ? el('div', { className: 'tc-sw' }, ...[['#0d0b14', '#15121f'], ['#f3f2f8', '#ffffff']].flat().map((col) => { const i = el('i'); i.style.background = col; return i; })) : swatch(th),
+      el('strong', { textContent: th.name }),
+      ...(custom ? [el('div', { className: 'tc-actions' },
+        el('span', { textContent: 'Edit', onclick: (e) => { e.stopPropagation(); openThemeEditor(th); } }),
+        el('span', { textContent: 'Export', onclick: (e) => { e.stopPropagation(); exportThemeFile(th); } }),
+        el('span', { textContent: 'Delete', onclick: (e) => { e.stopPropagation(); deleteThemeFile(th); } }))] : []));
+    cards.append(c);
+  };
+  BUILTIN_THEMES.forEach((th) => addCard(th, false));
+  addCard(SYSTEM_THEME, false);
+  THEMES.custom.forEach((th) => addCard(th, true));
+
+  const swatches = el('div', { className: 'swatches' }, ...['#8b5cf6', '#3b82f6', '#06b6d4', '#22c55e', '#eab308', '#f97316', '#ef4444', '#ec4899'].map((c) => {
+    const b = el('button', { className: 'sw' + (a().accent === c ? ' active' : ''), title: c, onclick: () => { setCfg('appearance.accent', c); reapply(); rebuild(); } });
+    b.style.background = c;
+    return b;
+  }));
+  const pick = el('input', { type: 'color', value: a().accent || activeTheme().colors.accent, oninput: (e) => { setCfg('appearance.accent', e.target.value); reapply(); } });
+
+  const bg = () => a().background;
+  const bgType = selCtl('Type', 'appearance.background.type', [['none', 'None'], ['image', 'Image'], ['gradient', 'Gradient']], () => { reapply(); rebuild(); });
+  const bgPanel = panel('Background', bgType);
+  if (bg().type === 'image') {
+    bgPanel.append(
+      ctl('Image', el('div', { className: 'o-icon-btns' },
+        el('button', { textContent: bg().value ? 'Change image…' : 'Choose image…', onclick: chooseBackground }),
+        ...(bg().value ? [el('button', { textContent: 'Remove', onclick: removeBackground })] : []))),
+      rangeCtl('Blur', 'appearance.background.blur', { min: 0, max: 40, fmt: (v) => v + ' px' }, reapply));
+    if (!bg().value) bgPanel.append(el('div', { className: 'note', textContent: 'The image is copied into the Nyx settings folder.' }));
+  }
+  if (bg().type === 'gradient') {
+    const g = () => bg().gradient;
+    const colorIn = (key) => el('input', { type: 'color', value: g()[key], oninput: (e) => { setCfg(`appearance.background.gradient.${key}`, e.target.value); reapply(); } });
+    bgPanel.append(ctl('From', colorIn('from')), ctl('To', colorIn('to')),
+      rangeCtl('Angle', 'appearance.background.gradient.angle', { min: 0, max: 360, step: 5, fmt: (v) => v + '°' }, reapply));
+  }
+  if (bg().type !== 'none') bgPanel.append(rangeCtl('Surface opacity (glass)', 'appearance.background.panelOpacity', { min: 0.3, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + ' %' }, reapply));
+  bgPanel.append(swCtl('Instance icon as banner', 'appearance.background.instanceBanner', () => { if (M.inst && currentTab === 'mdetail') decorateMHeader(M.inst); }, 'Shows the instance icon blurred behind the instance header.'));
+
+  const customFont = el('input', { value: a().customFont, placeholder: 'Font name', oninput: (e) => { setCfg('appearance.customFont', e.target.value); reapply(); } });
+  const fine = panel('Fine tuning',
+    rangeCtl('Corner radius', 'appearance.radius', { min: 0, max: 28, fmt: (v) => v + ' px' }, reapply),
+    selCtl('Density', 'appearance.density', [['compact', 'Compact'], ['comfortable', 'Comfortable'], ['spacious', 'Spacious']], reapply),
+    selCtl('Font', 'appearance.fontFamily', [['system', 'System'], ['sans', 'Sans-serif'], ['serif', 'Serif'], ['mono', 'Monospace'], ['rounded', 'Rounded'], ['custom', 'Custom…']], () => { reapply(); rebuild(); }),
+    ...(a().fontFamily === 'custom' ? [ctl('Font name', customFont, 'An installed font')] : []),
+    rangeCtl('Font size', 'appearance.fontSize', { min: 11, max: 22, fmt: (v) => v + ' px' }, reapply),
+    rangeCtl('UI scale', 'appearance.uiScale', { min: 0.8, max: 1.5, step: 0.05, fmt: (v) => Math.round(v * 100) + ' %', live: false }, reapply),
+    swCtl('Animations', 'appearance.animations', reapply),
+    selCtl('Buttons', 'appearance.buttonStyle', [['3d', '3D'], ['flat', 'Flat']], reapply));
+
+  box.replaceChildren(
+    panel('Theme', cards, el('div', { className: 'o-icon-btns' },
+      el('button', { className: 'primary', textContent: 'New theme', onclick: () => openThemeEditor(null) }),
+      el('button', { textContent: 'Import theme…', onclick: importThemeFile }))),
+    panel('Accent color', swatches, ctl('Custom color', pick),
+      el('div', {}, el('button', { textContent: 'Use theme color', onclick: () => { setCfg('appearance.accent', null); reapply(); rebuild(); } }))),
+    bgPanel, fine);
+}
+
+function selectTheme(id) {
+  const a = S.data.appearance;
+  if (id === 'system') { a.theme = 'system'; a.followSystem = true; }
+  else {
+    a.theme = id;
+    a.followSystem = false;
+    const th = THEMES.custom.find((x) => x.id === id);
+    if (th) { a.radius = th.radius; a.density = th.density; a.fontFamily = th.font; }
+  }
+  saveSettingsSoon();
+  applyAppearance();
+  buildAppearance($('#set-appearance'));
+}
+
+async function chooseBackground() {
+  let path = null;
+  try { path = await window.__TAURI__.dialog.open({ multiple: false, filters: [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }] }); } catch (e) { setStatus(String(e), true); return; }
+  if (!path) return;
+  try {
+    const name = await invoke('import_background', { path });
+    S.data.appearance.background.value = name;
+    S.data.appearance.background.type = 'image';
+    await flushSettings();
+    invoke('prune_backgrounds', { keep: name }).catch(() => {});
+    await applyBackground();
+  } catch (e) { setStatus(String(e), true); }
+  buildAppearance($('#set-appearance'));
+}
+
+async function removeBackground() {
+  S.data.appearance.background.value = '';
+  S.data.appearance.background.type = 'none';
+  await flushSettings();
+  invoke('prune_backgrounds', { keep: '' }).catch(() => {});
+  applyAppearance();
+  buildAppearance($('#set-appearance'));
+}
+
+// ---------- theme editor ----------
+const COLOR_FIELDS = [['bg', 'Background'], ['panel', 'Panel'], ['card', 'Card'], ['line', 'Border'], ['text', 'Text'], ['dim', 'Muted text'], ['accent', 'Accent'], ['danger', 'Danger']];
+let editing = null;
+
+function themeFromEditor() {
+  const colors = {};
+  for (const [k] of COLOR_FIELDS) colors[k] = $('#te_' + k).value;
+  return { ...editing.theme, name: $('#teName').value.trim() || 'My theme', base: $('#teBase').value, colors, radius: +$('#teRadius').value, density: $('#teDensity').value, font: $('#teFont').value };
+}
+
+function previewEditor() {
+  const th = themeFromEditor();
+  applyTheme(th, { ...S.data.appearance, accent: null });
+  setVars({ '--rs': String(th.radius / 12), '--d': String(DENSITY[th.density] || 1), '--font': FONT_STACKS[th.font] || FONT_STACKS.system });
+}
+
+function openThemeEditor(theme) {
+  const base = theme || { ...clone(activeTheme()), id: null, name: '' };
+  editing = { theme: { ...clone(base), id: theme ? theme.id : null }, isNew: !theme };
+  $('#teName').value = theme ? theme.name : tr('My theme');
+  $('#teBase').value = base.base;
+  $('#teRadius').value = base.radius ?? S.data.appearance.radius;
+  $('#teDensity').value = base.density || S.data.appearance.density;
+  $('#teFont').replaceChildren(...Object.keys(FONT_STACKS).map((k) => el('option', { value: k, textContent: { system: 'System', sans: 'Sans-serif', serif: 'Serif', mono: 'Monospace', rounded: 'Rounded' }[k] })));
+  $('#teFont').value = base.font || 'system';
+  $('#teColors').replaceChildren(...COLOR_FIELDS.map(([k, label]) => el('label', { className: 'c' }, el('span', { textContent: label }),
+    el('input', { type: 'color', id: 'te_' + k, value: expandHex(base.colors[k]), oninput: previewEditor }))));
+  for (const id of ['#teBase', '#teRadius', '#teDensity', '#teFont']) $(id).oninput = previewEditor;
+  previewEditor();
+  $('#themeDialog').showModal();
+}
+
+function closeThemeEditor() {
+  if ($('#themeDialog').open) $('#themeDialog').close();
+  editing = null;
+  applyAppearance();
+}
+$('#teCancel').onclick = closeThemeEditor;
+$('#themeDialog').addEventListener('cancel', () => { editing = null; setTimeout(applyAppearance, 0); });
+
+$('#teSave').onclick = async () => {
+  const th = themeFromEditor();
+  const out = { format: 'nyx-theme', version: 1, id: editing.theme.id || uniqueThemeId(th.name), name: th.name, base: th.base, colors: th.colors, radius: th.radius, density: th.density, font: th.font };
+  try {
+    const saved = await invoke('save_theme', { theme: out });
+    await loadThemes();
+    selectTheme(saved.id);
+    setStatus(t('Theme "{0}" saved', [saved.name]));
+  } catch (e) { setStatus(String(e), true); return; }
+  $('#themeDialog').close();
+  editing = null;
+};
+
+async function exportThemeFile(th) {
+  let path = null;
+  try { path = await window.__TAURI__.dialog.save({ defaultPath: `${th.id}.json`, filters: [{ name: 'Nyx theme', extensions: ['json'] }] }); } catch (e) { setStatus(String(e), true); return; }
+  if (!path) return;
+  try { await invoke('export_theme', { theme: { format: 'nyx-theme', version: 1, ...th }, path }); setStatus('Theme exported'); } catch (e) { setStatus(String(e), true); }
+}
+
+async function importThemeFile() {
+  let path = null;
+  try { path = await window.__TAURI__.dialog.open({ multiple: false, filters: [{ name: 'Nyx theme', extensions: ['json'] }] }); } catch (e) { setStatus(String(e), true); return; }
+  if (!path) return;
+  try {
+    const th = await invoke('import_theme', { path });
+    await loadThemes();
+    setStatus(t('Theme "{0}" imported', [th.name]));
+    buildAppearance($('#set-appearance'));
+  } catch (e) { setStatus(String(e), true); }
+}
+
+async function deleteThemeFile(th) {
+  if (!(await confirmDialog(t('Delete theme "{0}"?', [th.name]), 'The theme file is deleted.', 'Delete', 'delete'))) return;
+  try { await invoke('delete_theme', { id: th.id }); } catch (e) { setStatus(String(e), true); return; }
+  await loadThemes();
+  if (S.data.appearance.theme === th.id) { S.data.appearance.theme = 'nyx-violet'; saveSettingsSoon(); applyAppearance(); }
+  buildAppearance($('#set-appearance'));
+}
+
+// ---------- interface ----------
+function buildInterface(box) {
+  const rebuildNav = () => buildNav();
+  const lang = selCtl('Language', 'language', Object.entries(LANGS), (v) => { setLanguage(v); rerenderAll(); });
+  const startTabs = [['home', 'Home'], ['instances', 'Library'], ['discover', 'Discover']];
+  box.replaceChildren(
+    panel('Language', lang),
+    panel('Sidebar',
+      swCtl('Icons only', 'sidebar.iconsOnly', rebuildNav, 'Turn off to show labels under the icons.'),
+      orderList('sidebar.items', NAV_IDS, (id) => tr(NAV[id].label), { locked: ['settings'], after: rebuildNav }),
+      el('div', { className: 'note', textContent: 'Pin instances from the right-click menu in the library.' })),
+    panel('Home',
+      selCtl('Start page', 'home.startTab', startTabs.map(([v, l]) => [v, tr(l)])),
+      rangeCtl('Recently played', 'home.recentCount', { min: 1, max: 20, fmt: (v) => String(v) }, () => {}),
+      orderList('home.sections', ['recent', 'updates', 'packs'], (id) => tr({ recent: 'Jump back in', updates: 'Updates', packs: 'Popular modpacks' }[id]), { after: applyHomeLayout })),
+    panel('Library',
+      selCtl('View', 'library.view', [['cards', 'Cards'], ['list', 'List'], ['compact', 'Compact']], renderLibrary),
+      selCtl('Sort by', 'library.sortBy', [['lastPlayed', 'Last played'], ['name', 'Name'], ['playtime', 'Playtime'], ['created', 'Created'], ['manual', 'Manual order']], renderLibrary),
+      swCtl('Favorites first', 'library.favoritesFirst', renderLibrary),
+      ctl('Shown on cards', checkGroup('library.cardFields', [['version', tr('Version')], ['loader', tr('Loader')], ['playtime', tr('Playtime')], ['lastPlayed', tr('Last played')]], renderLibrary))),
+    panel('Instance page',
+      selCtl('Layout', 'instancePage.layout', [['modern', 'Modern'], ['classic', 'Classic']], () => refresh(), 'Modern looks like the Modrinth app. Classic is the original two-column manager.'),
+      selCtl('Default tab', 'instancePage.defaultTab', ALL_MTABS.map((v) => [v, tr(MTAB_LABELS[v])])),
+      ctl('Visible tabs', checkGroup('instancePage.visibleTabs', ALL_MTABS.map((v) => [v, tr(MTAB_LABELS[v])]), applyInstanceTabs)),
+      ctl('Content list columns', checkGroup('instancePage.contentColumns', [['version', tr('Version')], ['file', tr('File')], ['type', tr('Type')]], () => { if (M.inst) renderMRows(); }))));
+}
+const MTAB_LABELS = { content: 'Content', worlds: 'Worlds', screenshots: 'Screenshots', files: 'Files', logs: 'Logs', options: 'Options' };
+
+// ---------- behavior ----------
+const INTERVALS = [[0, 'Off'], [6, 'Every 6 hours'], [12, 'Every 12 hours'], [24, 'Every day'], [168, 'Every week']];
+
+function buildBehavior(box) {
+  const intervalSel = el('select', { onchange: (e) => { setCfg('behavior.updates.intervalHours', +e.target.value); scheduleUpdateChecks(); } },
+    ...INTERVALS.map(([v, l]) => el('option', { value: v, textContent: l })));
+  intervalSel.value = String(S.data.behavior.updates.intervalHours);
+  box.replaceChildren(
+    panel('Game start',
+      selCtl('Launcher while the game runs', 'behavior.onLaunch', [['keep', 'Stay open'], ['minimize', 'Minimize'], ['hide', 'Hide until the game closes']], null,
+        'Nyx needs to stay running to count playtime and show logs, so it is hidden instead of closed.'),
+      swCtl('Show the log automatically', 'behavior.autoShowLogs', null, 'Opens the Logs tab of the instance when the game starts.'),
+      swCtl('Notify when the game closes', 'behavior.notifyOnExit'),
+      swCtl('Notify when the game crashes', 'behavior.notifyOnCrash')),
+    panel('Updates',
+      swCtl('Check for updates on start', 'behavior.updates.checkOnStart'),
+      ctl('Check regularly', intervalSel),
+      swCtl('Install mod updates automatically', 'behavior.updates.autoUpdateMods', null, 'Mods, resource packs and shaders of instances that are not running. Modpacks always ask first.')),
+    panel('Confirmations',
+      swCtl('Ask before deleting', 'behavior.confirmDialogs.delete', null, 'Instances, files, mods, accounts and themes.'),
+      swCtl('Ask before updating', 'behavior.confirmDialogs.update', null, 'Modpack updates and changing the installation.')));
+}
+
+// ---------- shortcuts ----------
+const SHORTCUT_ACTIONS = [
+  ['quickSearch', 'Quick search'], ['goHome', 'Go to Home'], ['goLibrary', 'Go to Library'], ['goDiscover', 'Go to Discover'],
+  ['goSettings', 'Go to Settings'], ['newInstance', 'New instance'], ['checkUpdates', 'Check for updates'],
+];
+
+function comboFromEvent(e) {
+  if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return null;
+  const key = e.key.length === 1 ? e.key.toUpperCase() : e.key;
+  const mods = [e.ctrlKey && 'Ctrl', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && 'Meta'].filter(Boolean);
+  const fKey = /^F\d{1,2}$/.test(key);
+  if (!fKey && !mods.some((m) => m !== 'Shift')) return null; // plain keys would break typing
+  return [...mods, key === ' ' ? 'Space' : key].join('+');
+}
+
+function buildShortcuts(box) {
+  const rows = el('div', { style: 'display:flex;flex-direction:column;gap:10px' });
+  let recording = null;
+  const render = () => {
+    rows.replaceChildren(...SHORTCUT_ACTIONS.map(([id, label]) => {
+      const combo = S.data.shortcuts[id] || '';
+      const cap = el('button', { className: 'cap' + (recording === id ? ' rec' : ''), textContent: recording === id ? tr('Press keys…') : (combo || tr('Not set')),
+        onclick: () => {
+          recording = id;
+          render();
+          const onKey = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (e.key === 'Escape') { recording = null; document.removeEventListener('keydown', onKey, true); return render(); }
+            const c = comboFromEvent(e);
+            if (!c) return;
+            document.removeEventListener('keydown', onKey, true);
+            const clash = SHORTCUT_ACTIONS.find(([o]) => o !== id && S.data.shortcuts[o] === c);
+            if (clash) { toast(t('{0} is already used for "{1}"', [c, tr(clash[1])]), true); recording = null; return render(); }
+            setCfg(`shortcuts.${id}`, c);
+            recording = null;
+            render();
+          };
+          document.addEventListener('keydown', onKey, true);
+        } });
+      return el('div', { className: 'sc-row' }, el('span', { textContent: label }), cap,
+        el('button', { className: 'm-btn', textContent: 'Clear', onclick: () => { setCfg(`shortcuts.${id}`, ''); render(); } }));
+    }));
+  };
+  render();
+  box.replaceChildren(panel('Keyboard shortcuts', rows,
+    el('div', { className: 'note', textContent: 'Every shortcut needs Ctrl, Alt or Meta (or is an F key). Click a field and press the keys.' }),
+    el('div', {}, el('button', { textContent: 'Reset to defaults', onclick: () => { S.data.shortcuts = clone(DEFAULT_SETTINGS.shortcuts); saveSettingsSoon(); buildShortcuts(box); } }))));
+}
+
+// ---------- backup ----------
+function buildBackup(box) {
+  box.replaceChildren(
+    panel('Backup',
+      el('div', { className: 'note', textContent: 'One file with all settings, your own themes and the background image. Playtime statistics, instances and accounts are not part of it.' }),
+      el('div', { className: 'o-icon-btns' },
+        el('button', { className: 'primary', textContent: 'Export…', onclick: exportBackup }),
+        el('button', { textContent: 'Import…', onclick: importBackup }))),
+    panel('Reset',
+      el('div', { className: 'note', textContent: 'Sets the look back to the defaults. Library, groups and instance settings stay.' }),
+      el('div', {}, el('button', { className: 'primary danger', textContent: 'Reset appearance', onclick: resetAppearance }))));
+}
+
+async function exportBackup() {
+  await flushSettings();
+  let path = null;
+  const stamp = new Date().toISOString().slice(0, 10);
+  try { path = await window.__TAURI__.dialog.save({ defaultPath: `nyx-backup-${stamp}.json`, filters: [{ name: 'Nyx backup', extensions: ['json'] }] }); } catch (e) { setStatus(String(e), true); return; }
+  if (!path) return;
+  try { await invoke('export_backup', { settings: S.data, path }); setStatus('Backup saved'); } catch (e) { setStatus(String(e), true); }
+}
+
+async function importBackup() {
+  if (S.readOnly) { setStatus('The settings file is read-only (written by a newer Nyx).', true); return; }
+  let path = null;
+  try { path = await window.__TAURI__.dialog.open({ multiple: false, filters: [{ name: 'Nyx backup', extensions: ['json'] }] }); } catch (e) { setStatus(String(e), true); return; }
+  if (!path) return;
+  if (!(await confirmDialog('Import backup?', 'All current settings are replaced by the ones in the backup.', 'Import'))) return;
+  try {
+    const res = await invoke('import_backup', { path });
+    S.data = res.settings;
+    bgCache = { name: null, url: null };
+    await loadThemes();
+    applyAppearance();
+    setLanguage(S.data.language);
+    rerenderAll();
+    setStatus(t('Backup imported ({0} themes)', [res.themes]));
+  } catch (e) { setStatus(String(e), true); }
+}
+
+async function resetAppearance() {
+  if (!(await confirmDialog('Reset appearance?', 'Theme, colors, background and fine tuning go back to the defaults.', 'Reset'))) return;
+  S.data.appearance = clone(DEFAULT_SETTINGS.appearance);
+  await flushSettings();
+  invoke('prune_backgrounds', { keep: '' }).catch(() => {});
+  applyAppearance();
+  buildAppearance($('#set-appearance'));
+}

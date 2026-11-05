@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ui_settings;
+
 use nyx_core::{
     accounts::{self, Identity, Store},
     http_client,
@@ -32,6 +34,91 @@ struct AppState {
     active: tokio::sync::Mutex<HashSet<String>>,
     /// Downloads for several starting instances must not run at the same time (shared files).
     install_lock: tokio::sync::Mutex<()>,
+}
+
+/// Launcher settings, themes and statistics live in the app's config folder (not in the game data folder).
+struct UiState {
+    paths: ui_settings::Paths,
+    /// Settings, themes and backups are written one at a time.
+    write_lock: std::sync::Mutex<()>,
+}
+
+/// Sets environment variables for the game and restores the old values when dropped.
+/// The game inherits them when it is started; launches are serialized by `install_lock`.
+struct EnvGuard(Vec<(String, Option<std::ffi::OsString>)>);
+
+#[allow(unused_unsafe)]
+impl EnvGuard {
+    fn set(vars: &[(String, String)]) -> Self {
+        let mut saved = Vec::new();
+        for (k, v) in vars {
+            saved.push((k.clone(), std::env::var_os(k)));
+            // names and values were validated in `ui_settings::launch_options`
+            unsafe { std::env::set_var(k, v) };
+        }
+        EnvGuard(saved)
+    }
+}
+
+#[allow(unused_unsafe)]
+impl Drop for EnvGuard {
+    fn drop(&mut self) {
+        for (k, old) in self.0.drain(..).rev() {
+            unsafe {
+                match old {
+                    Some(v) => std::env::set_var(&k, v),
+                    None => std::env::remove_var(&k),
+                }
+            }
+        }
+    }
+}
+
+/// Runs a pre- or post-launch command in the game folder (`cmd /C` on Windows, `sh -c` elsewhere).
+async fn run_hook(
+    cmd: &str,
+    dir: &std::path::Path,
+    launch: &ui_settings::LaunchOptions,
+    id: &str,
+    name: &str,
+    mc_version: &str,
+) -> Result<(), String> {
+    use std::process::Stdio;
+    let _ = std::fs::create_dir_all(dir);
+    #[cfg(windows)]
+    let std_cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut c = std::process::Command::new("cmd");
+        c.arg("/C").raw_arg(cmd);
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        c
+    };
+    #[cfg(not(windows))]
+    let std_cmd = {
+        let mut c = std::process::Command::new("sh");
+        c.arg("-c").arg(cmd);
+        c
+    };
+    let mut c = tokio::process::Command::from(std_cmd);
+    c.current_dir(dir)
+        .env("NYX_INSTANCE_ID", id)
+        .env("NYX_INSTANCE_NAME", name)
+        .env("NYX_MC_VERSION", mc_version)
+        .env("NYX_GAME_DIR", dir)
+        .envs(launch.env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let status = tokio::time::timeout(std::time::Duration::from_secs(120), c.status())
+        .await
+        .map_err(|_| "it did not finish within 2 minutes".to_string())?
+        .map_err(err)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("it exited with code {}", status.code().map_or("?".to_string(), |c| c.to_string())))
+    }
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -733,10 +820,42 @@ async fn play(
             Identity::Offline(name) => Auth::Offline(name),
         };
         let _ = app.emit("status", json!({ "id": id, "state": "installing" }));
+
+        // launcher settings for this start: hooks, environment, window size, what to do with the launcher
+        let ui = app.state::<UiState>();
+        let doc = ui_settings::load(&ui.paths).settings;
+        let launch = ui_settings::launch_options(&doc, &id);
+        let on_launch = ui_settings::on_launch(&doc);
+        let game_dir = instance.game_dir(&dirs);
+
+        if !launch.pre.is_empty() {
+            if let Err(e) = run_hook(&launch.pre, &game_dir, &launch, &id, &instance.name, &instance.mc_version).await {
+                state.active.lock().await.remove(&id);
+                let _ = app.emit(
+                    "status",
+                    json!({ "id": id, "state": "error", "message": format!("Pre-launch command failed: {e}") }),
+                );
+                return;
+            }
+        }
+        if launch.override_window {
+            // Minecraft reads these keys from options.txt, so no change to the launch code is needed
+            let mut set: Vec<(&str, String)> = vec![("fullscreen", launch.fullscreen.to_string())];
+            if !launch.fullscreen && launch.width >= 200 && launch.height >= 200 {
+                set.push(("overrideWidth", launch.width.to_string()));
+                set.push(("overrideHeight", launch.height.to_string()));
+            }
+            let file = game_dir.join("options.txt");
+            let old = tokio::fs::read_to_string(&file).await.unwrap_or_default();
+            let _ = std::fs::create_dir_all(&game_dir);
+            let _ = tokio::fs::write(&file, ui_settings::patch_options_txt(&old, &set)).await;
+        }
+
         let progress_app = app.clone();
         let progress_id = id.clone();
         let result = {
             let _install = state.install_lock.lock().await;
+            let _env = EnvGuard::set(&launch.env);
             launch_instance(&client, &dirs, &mut instance, auth, world.as_deref(), move |done, total| {
                 let _ = progress_app.emit(
                     "progress",
@@ -750,6 +869,15 @@ async fn play(
                 let (stop_tx, stop_rx) = oneshot::channel::<()>();
                 state.running.lock().await.insert(id.clone(), stop_tx);
                 let _ = app.emit("status", json!({ "id": id, "state": "running" }));
+                if on_launch != "keep" {
+                    if let Some(w) = app.get_webview_window("main") {
+                        let _ = if on_launch == "hide" { w.hide() } else { w.minimize() };
+                    }
+                }
+                let started_at = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
                 let started = std::time::Instant::now();
                 let outcome = tokio::select! {
                     r = child.wait() => r.ok(),
@@ -766,12 +894,27 @@ async fn play(
                         .ok();
                     let _ = fresh.save(&dirs).await;
                 }
-                state.running.lock().await.remove(&id);
+                ui_settings::record_session(&ui.paths, &id, started_at, started.elapsed().as_secs());
+                let none_left = {
+                    let mut running = state.running.lock().await;
+                    running.remove(&id);
+                    running.is_empty()
+                };
                 state.active.lock().await.remove(&id);
+                if on_launch != "keep" && none_left {
+                    if let Some(w) = app.get_webview_window("main") {
+                        let _ = w.show();
+                        let _ = w.unminimize();
+                        let _ = w.set_focus();
+                    }
+                }
                 let _ = app.emit(
                     "status",
                     json!({ "id": id, "state": "exited", "crashed": crashed, "code": code }),
                 );
+                if !launch.post.is_empty() {
+                    let _ = run_hook(&launch.post, &game_dir, &launch, &id, &instance.name, &instance.mc_version).await;
+                }
             }
             Err(e) => {
                 state.active.lock().await.remove(&id);
@@ -785,6 +928,183 @@ async fn play(
     Ok(())
 }
 
+// ---------------------------------------------------------------------------------------------
+// launcher settings, themes, backup, statistics
+// ---------------------------------------------------------------------------------------------
+
+/// The settings document (migrated and completed with defaults).
+/// `existed` is false on the first start, `readOnly` when a newer Nyx wrote the file.
+#[tauri::command]
+fn load_ui_settings(ui: State<'_, UiState>) -> serde_json::Value {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let l = ui_settings::load(&ui.paths);
+    json!({ "settings": l.settings, "existed": l.existed, "readOnly": l.read_only, "notice": l.notice })
+}
+
+#[tauri::command]
+fn save_ui_settings(ui: State<'_, UiState>, settings: serde_json::Value) -> Result<(), String> {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::save(&ui.paths, &settings)
+}
+
+#[tauri::command]
+fn list_themes(ui: State<'_, UiState>) -> Vec<serde_json::Value> {
+    ui_settings::list_themes(&ui.paths)
+}
+
+#[tauri::command]
+fn save_theme(ui: State<'_, UiState>, theme: serde_json::Value) -> Result<serde_json::Value, String> {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::save_theme(&ui.paths, &theme)
+}
+
+#[tauri::command]
+fn delete_theme(ui: State<'_, UiState>, id: String) -> Result<(), String> {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::delete_theme(&ui.paths, &id)
+}
+
+#[tauri::command]
+fn import_theme(ui: State<'_, UiState>, path: String) -> Result<serde_json::Value, String> {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::import_theme(&ui.paths, std::path::Path::new(&path))
+}
+
+#[tauri::command]
+fn export_theme(theme: serde_json::Value, path: String) -> Result<(), String> {
+    ui_settings::export_theme(&theme, std::path::Path::new(&path))
+}
+
+/// Copies a background image into the settings folder. Returns the stored file name.
+#[tauri::command]
+fn import_background(ui: State<'_, UiState>, path: String) -> Result<String, String> {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::import_background(&ui.paths, std::path::Path::new(&path))
+}
+
+#[tauri::command]
+fn get_background(ui: State<'_, UiState>, name: String) -> Result<String, String> {
+    ui_settings::background_data_url(&ui.paths, &name)
+}
+
+/// Deletes stored background images except `keep`.
+#[tauri::command]
+fn prune_backgrounds(ui: State<'_, UiState>, keep: String) {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::prune_backgrounds(&ui.paths, &keep);
+}
+
+#[tauri::command]
+fn export_backup(ui: State<'_, UiState>, settings: serde_json::Value, path: String) -> Result<(), String> {
+    ui_settings::export_backup(&ui.paths, &settings, std::path::Path::new(&path))
+}
+
+#[tauri::command]
+fn import_backup(ui: State<'_, UiState>, path: String) -> Result<serde_json::Value, String> {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let r = ui_settings::import_backup(&ui.paths, std::path::Path::new(&path))?;
+    Ok(json!({ "settings": r.settings, "themes": r.themes }))
+}
+
+/// All recorded play sessions: `[{ id, start, secs }]`.
+#[tauri::command]
+fn get_sessions(ui: State<'_, UiState>) -> serde_json::Value {
+    ui_settings::load_sessions(&ui.paths)
+}
+
+/// Installed memory in MB, for the RAM sliders.
+#[tauri::command]
+fn system_memory_mb() -> u64 {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    sys.total_memory() / (1024 * 1024)
+}
+
+/// When the instance folders were created (unix seconds), where the file system knows it.
+#[tauri::command]
+async fn instance_created_times(state: State<'_, AppState>) -> Result<HashMap<String, u64>, String> {
+    let mut out = HashMap::new();
+    for i in Instance::list(&state.dirs).await.map_err(err)? {
+        let dir = i.game_dir(&state.dirs);
+        if let Ok(t) = std::fs::metadata(&dir).and_then(|m| m.created()) {
+            if let Ok(d) = t.duration_since(std::time::UNIX_EPOCH) {
+                out.insert(i.id.clone(), d.as_secs());
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A screenshot of the instance as a `data:` URL.
+#[tauri::command]
+async fn read_screenshot(state: State<'_, AppState>, id: String, name: String) -> Result<String, String> {
+    if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+        return Err("Invalid file name".into());
+    }
+    let ext = std::path::Path::new(&name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .unwrap_or_default();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        _ => return Err("This is not an image".into()),
+    };
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    let rel = format!("screenshots/{name}");
+    let path = files::resolve(&state.dirs, &instance, &rel).map_err(err)?;
+    let len = tokio::fs::metadata(&path).await.map_err(err)?.len();
+    if len > 40 * 1024 * 1024 {
+        return Err("The screenshot is too large".into());
+    }
+    let bytes = tokio::fs::read(&path).await.map_err(err)?;
+    Ok(nyx_core::instance::data_url(mime, &bytes))
+}
+
+/// The access token of an online identity.
+/// NOTE: this is the one place that depends on the field name inside `nyx_core`. If your session
+/// type calls it differently (for example `mc_token`), change it here.
+fn online_token(identity: &Identity) -> Result<String, String> {
+    match identity {
+        Identity::Online(a) => Ok(a.access_token.clone()),
+        Identity::Offline(_) => Err("Changing the skin needs a Microsoft account".into()),
+    }
+}
+
+/// Uploads a new skin for the active Microsoft account. `variant` is "classic" or "slim".
+#[tauri::command]
+async fn change_skin(state: State<'_, AppState>, path: String, variant: String) -> Result<(), String> {
+    let variant = match variant.as_str() {
+        "slim" => "slim",
+        _ => "classic",
+    };
+    let bytes = tokio::fs::read(&path).await.map_err(err)?;
+    ui_settings::check_skin_png(&bytes)?;
+    let cid = client_id(&state.dirs).await.ok();
+    let identity = accounts::resolve(&state.client, &state.dirs, cid.as_deref()).await.map_err(err)?;
+    let token = online_token(&identity)?;
+    let form = reqwest::multipart::Form::new().text("variant", variant).part(
+        "file",
+        reqwest::multipart::Part::bytes(bytes).file_name("skin.png").mime_str("image/png").map_err(err)?,
+    );
+    let res = state
+        .client
+        .post("https://api.minecraftservices.com/minecraft/profile/skins")
+        .bearer_auth(token)
+        .multipart(form)
+        .send()
+        .await
+        .map_err(err)?;
+    if res.status().is_success() {
+        Ok(())
+    } else {
+        let code = res.status();
+        let body = res.text().await.unwrap_or_default();
+        Err(format!("Mojang refused the skin ({code}). {}", body.chars().take(200).collect::<String>()))
+    }
+}
+
 fn main() {
     let state = AppState {
         dirs: Dirs::default_root().expect("could not find the home directory"),
@@ -796,7 +1116,13 @@ fn main() {
     };
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(state)
+        .setup(|app| {
+            let root = app.path().app_config_dir().map_err(|e| e.to_string())?;
+            app.manage(UiState { paths: ui_settings::Paths::new(root), write_lock: std::sync::Mutex::new(()) });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             list_instances,
             create_instance,
@@ -849,7 +1175,24 @@ fn main() {
             delete_file,
             open_path,
             add_files,
-            export_mrpack
+            export_mrpack,
+            load_ui_settings,
+            save_ui_settings,
+            list_themes,
+            save_theme,
+            delete_theme,
+            import_theme,
+            export_theme,
+            import_background,
+            get_background,
+            prune_backgrounds,
+            export_backup,
+            import_backup,
+            get_sessions,
+            system_memory_mb,
+            instance_created_times,
+            read_screenshot,
+            change_skin
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nyx");

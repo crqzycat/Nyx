@@ -1,0 +1,281 @@
+// Quick search, shortcuts, update scheduler, notifications and the per-instance option panels.
+
+// ---------- re-render after a language change or a backup import ----------
+function rerenderAll() {
+  applyAppearance();
+  buildNav();
+  renderAccounts();
+  $('#setTabs').replaceChildren();
+  showSettingsTab(settingsTab);
+  $('#libToolbar').replaceChildren();
+  refresh();
+  applyHomeLayout();
+  loadHome();
+  if (currentTab === 'stats') loadStats();
+  if (M.inst && currentTab === 'mdetail') { applyInstanceTabs(); renderMHeader(); renderMRows(); fillOptions(); }
+}
+
+// ---------- notifications ----------
+async function notify(title, body) {
+  const n = window.__TAURI__ && window.__TAURI__.notification;
+  if (!n) return;
+  try {
+    let ok = await n.isPermissionGranted();
+    if (!ok) ok = (await n.requestPermission()) === 'granted';
+    if (ok) n.sendNotification({ title, body });
+  } catch (e) { /* notifications are optional */ }
+}
+
+function onGameRunning(id) {
+  if (S.data.behavior.autoShowLogs && layout() === 'modern') openInstanceTab(id, 'logs');
+}
+
+function onGameExited(id, name, crashed, code) {
+  const b = S.data.behavior;
+  if (document.hasFocus()) return;
+  if (crashed && b.notifyOnCrash) notify(name, t('The game crashed (exit code {0}).', [code ?? '?']));
+  else if (!crashed && b.notifyOnExit) notify(name, t('The game was closed.'));
+}
+
+// ---------- shortcuts and quick search ----------
+const QS = { items: [], sel: 0 };
+
+function qsScore(q, text) {
+  if (!q) return 1;
+  text = text.toLowerCase();
+  if (text.startsWith(q)) return 4;
+  if (text.split(/[\s._-]+/).some((w) => w.startsWith(q))) return 3;
+  if (text.includes(q)) return 2;
+  let k = 0;
+  for (const ch of text) if (ch === q[k]) k++;
+  return k === q.length ? 1 : 0;
+}
+
+function qsActions() {
+  return [
+    { label: tr('Home'), run: () => showTab('home') }, { label: tr('Library'), run: () => showTab('instances') },
+    { label: tr('Discover'), run: () => showTab('discover') }, { label: tr('Statistics'), run: () => showTab('stats') },
+    { label: tr('Settings'), run: () => showTab('settings') },
+    { label: tr('New instance'), run: () => { showTab('instances'); openNew(); } },
+    { label: tr('Check for updates'), run: () => { showTab('home'); $('#homeCheck').click(); } },
+  ];
+}
+
+function qsBuild(query) {
+  const q = query.trim().toLowerCase();
+  const insts = sortedInstances(LIB.list).map((i) => ({
+    inst: i, label: i.name, desc: `${i.mc_version} · ${loaderLabel(i)}${(peekMeta(i.id).tags || []).length ? ' · ' + peekMeta(i.id).tags.join(', ') : ''}`,
+    score: Math.max(qsScore(q, i.name), qsScore(q, (peekMeta(i.id).tags || []).join(' ')) ? 1 : 0, qsScore(q, i.mc_version) ? 1 : 0),
+  }));
+  const shownInsts = insts.filter((x) => x.score > 0).sort((a, b) => b.score - a.score).slice(0, q ? 8 : 6);
+  const acts = qsActions().map((a) => ({ ...a, score: qsScore(q, a.label) })).filter((a) => a.score > 0).slice(0, q ? 5 : 4);
+  return [...shownInsts, ...acts];
+}
+
+function renderQs() {
+  const box = $('#qsList');
+  box.replaceChildren();
+  QS.items.forEach((it, k) => {
+    const icon_ = el('div', { className: 'ico' });
+    if (it.inst) { icon_.style.cssText = coverCss(it.inst.id); icon_.textContent = icons[it.inst.id] ? '' : (it.inst.name[0] || '?').toUpperCase(); }
+    else icon_.textContent = '›';
+    box.append(el('div', { className: 'qs-item' + (k === QS.sel ? ' sel' : ''), onclick: () => qsRun(it, false), onmousemove: () => { if (QS.sel !== k) { QS.sel = k; renderQs(); } } },
+      icon_, el('div', { className: 'grow' }, el('div', { className: 't', textContent: it.label }), el('div', { className: 'd', textContent: it.inst ? it.desc : tr('Action') })),
+      ...(it.inst && games[it.inst.id] ? [el('span', { className: 'chip', textContent: games[it.inst.id] === 'running' ? 'Running' : 'Starting…' })] : [])));
+  });
+  if (!QS.items.length) box.append(el('div', { className: 'lib-empty', textContent: 'No matches.' }));
+  box.children[QS.sel]?.scrollIntoView?.({ block: 'nearest' });
+}
+
+function openQuickSearch() {
+  const input = $('#qsInput');
+  input.value = '';
+  QS.items = qsBuild('');
+  QS.sel = 0;
+  $('#qs').hidden = false;
+  renderQs();
+  input.focus();
+}
+const closeQuickSearch = () => { $('#qs').hidden = true; };
+
+function qsRun(it, openOnly) {
+  closeQuickSearch();
+  if (!it.inst) return it.run();
+  if (openOnly || games[it.inst.id]) openDetail(it.inst.id);
+  else { play(it.inst.id); toast(t('Starting {0}…', [it.inst.name])); }
+}
+
+$('#qsInput').oninput = (e) => { QS.items = qsBuild(e.target.value); QS.sel = 0; renderQs(); };
+$('#qsInput').onkeydown = (e) => {
+  if (e.key === 'Escape') { e.preventDefault(); closeQuickSearch(); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); QS.sel = Math.min(QS.items.length - 1, QS.sel + 1); renderQs(); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); QS.sel = Math.max(0, QS.sel - 1); renderQs(); }
+  else if (e.key === 'Enter' && QS.items[QS.sel]) { e.preventDefault(); qsRun(QS.items[QS.sel], e.shiftKey); }
+};
+$('#qs').onmousedown = (e) => { if (e.target === $('#qs')) closeQuickSearch(); };
+
+const SHORTCUT_RUN = {
+  quickSearch: () => ($('#qs').hidden ? openQuickSearch() : closeQuickSearch()),
+  goHome: () => showTab('home'), goLibrary: () => showTab('instances'), goDiscover: () => showTab('discover'), goSettings: () => showTab('settings'),
+  newInstance: () => { showTab('instances'); openNew(); },
+  checkUpdates: () => { showTab('home'); $('#homeCheck').click(); },
+};
+
+document.addEventListener('keydown', (e) => {
+  const combo = comboFromEvent(e);
+  if (!combo) return;
+  const hit = Object.keys(SHORTCUT_RUN).find((id) => S.data.shortcuts[id] === combo);
+  if (!hit) return;
+  if (hit !== 'quickSearch' && document.querySelector('dialog[open]')) return;
+  if (hit !== 'quickSearch' && !$('#qs').hidden) return;
+  e.preventDefault();
+  SHORTCUT_RUN[hit]();
+});
+
+// ---------- update scheduler ----------
+let updTimer = null;
+
+async function runScheduledCheck() {
+  const u = S.data.behavior.updates;
+  const res = await checkAllUpdates({ apply: u.autoUpdateMods, quiet: true });
+  if (!res) return;
+  if (res.rows.length || res.applied) renderUpdateRows(res.rows);
+  if (res.applied) setStatus(t('Updated {0} files automatically', [res.applied]));
+  else if (res.rows.length) setStatus(t('{0} instance(s) have updates', [res.rows.length]));
+  if ((res.rows.length || res.applied) && !document.hasFocus()) {
+    notify('Nyx', res.applied ? t('Updated {0} files automatically', [res.applied]) : t('{0} instance(s) have updates', [res.rows.length]));
+  }
+}
+
+function scheduleUpdateChecks() {
+  clearInterval(updTimer);
+  const u = S.data.behavior.updates;
+  if (u.intervalHours > 0) updTimer = setInterval(runScheduledCheck, u.intervalHours * 3600 * 1000);
+}
+
+function initialUpdateCheck() {
+  const u = S.data.behavior.updates;
+  const due = u.intervalHours > 0 && Date.now() / 1000 - (u.lastCheck || 0) >= u.intervalHours * 3600;
+  if (u.checkOnStart || due) setTimeout(runScheduledCheck, 6000);
+}
+
+// ---------- instance options: memory, presets, launch options, look ----------
+let SYS_MB = 0;
+async function initSysMem() { try { SYS_MB = await invoke('system_memory_mb'); } catch (e) { SYS_MB = 0; } }
+
+// Flag sets that work on current Java versions. They replace the field "Extra JVM arguments".
+const JAVA_PRESETS = {
+  g1: '-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=50 -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:G1NewSizePercent=20 -XX:G1ReservePercent=20 -XX:G1HeapRegionSize=16M -XX:+PerfDisableSharedMem',
+  zgc: '-XX:+UseZGC -XX:+DisableExplicitGC',
+  none: '',
+};
+
+function syncRam() {
+  const minI = $('#oMin'), maxI = $('#oMax'), minR = $('#oMinR'), maxR = $('#oMaxR');
+  const cap = SYS_MB ? Math.max(1024, Math.floor(SYS_MB / 256) * 256) : 32768;
+  for (const r of [minR, maxR]) { r.max = cap; r.min = 256; r.step = 256; }
+  minR.value = minI.value; maxR.value = maxI.value;
+  const max = +maxI.value, min = +minI.value;
+  $('#ramInfo').textContent = SYS_MB ? t('Installed memory: {0} GB. Allocated: {1} GB.', [(SYS_MB / 1024).toFixed(1), (max / 1024).toFixed(1)]) : tr('The installed memory could not be detected.');
+  $('#ramMax').style.width = Math.min(100, (max / (SYS_MB || cap)) * 100) + '%';
+  let warn = '';
+  if (min > max) warn = tr('Minimum is larger than maximum.');
+  else if (SYS_MB && max > SYS_MB * 0.8) warn = tr('That is more than 80% of your memory. The system and other programs need some, too.');
+  else if (max < 2048) warn = tr('Less than 2 GB can be too little for modded instances.');
+  $('#ramWarn').textContent = warn;
+}
+
+function wireRam() {
+  const pair = (num, range) => {
+    range.oninput = () => { num.value = range.value; clampRam(num); syncRam(); };
+    num.oninput = () => { if (num.value) syncRam(); };
+  };
+  const clampRam = (changed) => {
+    const minI = $('#oMin'), maxI = $('#oMax');
+    if (+minI.value > +maxI.value) { if (changed === minI) maxI.value = minI.value; else minI.value = maxI.value; }
+  };
+  pair($('#oMin'), $('#oMinR'));
+  pair($('#oMax'), $('#oMaxR'));
+}
+
+const parseEnv = (text) => {
+  const env = [];
+  let skipped = 0;
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/);
+    if (m) env.push({ key: m[1], value: m[2] }); else skipped++;
+  }
+  return { env, skipped };
+};
+
+const TAG_SUGGESTIONS = ['Survival', 'PvP', 'Creative', 'Modded', 'Vanilla+', 'Server', 'Testing'];
+
+function renderTagEditor() {
+  const id = M.inst.id;
+  const tags = peekMeta(id).tags || [];
+  const set = (list) => {
+    const m = instMeta(id);
+    m.tags = list;
+    if (!list.length) delete m.tags;
+    saveSettingsSoon();
+    renderTagEditor();
+    decorateMHeader(M.inst);
+    renderLibrary();
+  };
+  $('#kTags').replaceChildren(...tags.map((x) => el('span', { className: 'tag' }, x, el('button', { textContent: '✕', title: 'Remove', onclick: () => set(tags.filter((y) => y !== x)) }))));
+  $('#kSugg').replaceChildren(...TAG_SUGGESTIONS.filter((x) => !tags.includes(x)).map((x) => el('button', { className: 'm-btn', textContent: x, onclick: () => tags.length < 8 && set([...tags, x]) })));
+  $('#kTagInput').onkeydown = (e) => {
+    if (e.key !== 'Enter' && e.key !== ',') return;
+    e.preventDefault();
+    const v = e.target.value.replace(/,/g, '').trim().slice(0, 20);
+    e.target.value = '';
+    if (v && !tags.some((x) => x.toLowerCase() === v.toLowerCase()) && tags.length < 8) set([...tags, v]);
+  };
+}
+
+function fillExtraOptions() {
+  const i = M.inst;
+  if (!i) return;
+  syncRam();
+  $('#oPreset').replaceChildren(el('option', { value: '', textContent: 'Choose a preset…' }),
+    el('option', { value: 'g1', textContent: 'Optimized G1GC' }), el('option', { value: 'zgc', textContent: 'ZGC (low pauses, more memory)' }), el('option', { value: 'none', textContent: 'No extra flags' }));
+  $('#oPreset').onchange = (e) => { if (e.target.value) { $('#oJvm').value = JAVA_PRESETS[e.target.value]; e.target.value = ''; setStatus('Preset applied. Click Save to keep it.'); } };
+
+  const l = peekMeta(i.id).launch || {};
+  $('#lWin').checked = !!l.overrideWindow;
+  $('#lW').value = l.width || '';
+  $('#lH').value = l.height || '';
+  $('#lFull').checked = !!l.fullscreen;
+  $('#lEnv').value = (l.env || []).map((e) => `${e.key}=${e.value}`).join('\n');
+  $('#lPre').value = l.pre || '';
+  $('#lPost').value = l.post || '';
+
+  const m = peekMeta(i.id);
+  $('#kAccentOn').checked = !!m.accent;
+  $('#kAccent').value = m.accent || activeTheme().colors.accent;
+  renderTagEditor();
+}
+
+$('#lSave').onclick = () => {
+  const { env, skipped } = parseEnv($('#lEnv').value);
+  const m = instMeta(M.inst.id);
+  m.launch = {
+    overrideWindow: $('#lWin').checked, fullscreen: $('#lFull').checked,
+    width: Math.max(0, Math.round(+$('#lW').value || 0)), height: Math.max(0, Math.round(+$('#lH').value || 0)),
+    env, pre: $('#lPre').value.trim(), post: $('#lPost').value.trim(),
+  };
+  saveSettingsSoon();
+  setStatus(skipped ? t('Launch options saved. {0} invalid environment line(s) were ignored.', [skipped]) : 'Launch options saved');
+};
+
+function saveAccentChoice() {
+  const m = instMeta(M.inst.id);
+  if ($('#kAccentOn').checked) m.accent = $('#kAccent').value; else delete m.accent;
+  saveSettingsSoon();
+  decorateMHeader(M.inst);
+  renderLibrary();
+}
+$('#kAccentOn').onchange = saveAccentChoice;
+$('#kAccent').oninput = () => { $('#kAccentOn').checked = true; saveAccentChoice(); };
+wireRam();
