@@ -214,7 +214,7 @@ function skinSection(key, title, count, cards, emptyText) {
 }
 
 function renderSkins() {
-  const box = $('#set-skins');
+  const box = $('#skinsBox');
   if (!box) return;
   box.replaceChildren();
   const sort = el('select', { title: 'Sort by', onchange: (e) => { S.data.skins.sort = e.target.value; saveSettingsSoon(); renderSkins(); } },
@@ -265,5 +265,5 @@ async function loadSkins() {
     }
     if (SK.entries.some((e) => e.id === hash)) SK.currentId = hash;
   }
-  if (settingsTab === 'skins') renderSkins();
+  if (currentTab === 'skins') renderSkins();
 }

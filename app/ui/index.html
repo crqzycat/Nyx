@@ -73,6 +73,11 @@
       <div id="grid"></div>
     </section>
 
+    <section class="tab" id="tab-skins">
+      <div class="tab-head"><h2>Skins</h2></div>
+      <div id="skinsBox" class="set-wrap"></div>
+    </section>
+
     <section class="tab" id="tab-stats">
       <div class="tab-head"><h2>Statistics</h2>
         <div class="actions"><select id="stInst"></select><select id="stRange"><option value="4">Last 4 weeks</option><option value="12" selected>Last 12 weeks</option><option value="26">Last 26 weeks</option></select></div>
@@ -116,12 +121,12 @@
         <div class="panel">
           <h3>Advanced</h3>
           <div class="note">Nyx brings its own Microsoft login. Only enter an ID here to use your own Azure app instead.</div>
-          <label>Azure client ID <input id="clientId" placeholder="00000000-0000-0000-0000-000000000000"></label>
-          <div><button id="saveClientId">Save ID</button></div>
+          <div class="note" id="clientState"></div>
+          <label>Azure client ID <input id="clientId" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a client ID"></label>
+          <div class="o-icon-btns"><button id="saveClientId">Save ID</button><button id="resetClientId">Use Nyx default</button></div>
         </div>
         <button class="primary" id="gSave">Save</button>
       </div>
-      <div id="set-skins" class="set-wrap" style="display:none"></div>
       <div id="set-appearance" class="set-wrap" style="display:none"></div>
       <div id="set-layout" class="set-wrap" style="display:none"></div>
       <div id="set-behavior" class="set-wrap" style="display:none"></div>

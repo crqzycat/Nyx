@@ -606,10 +606,11 @@ async fn export_mrpack(
         .map_err(err)
 }
 
-/// Whether this build has a client ID, and the custom one from the settings (empty if none).
+/// Whether this build has a client ID and whether the user set their own.
+/// The ID itself is never sent to the page, so it cannot be read in the launcher.
 #[tauri::command]
 async fn get_client_info(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
-    let custom = Settings::load(&state.dirs).await.client_id.unwrap_or_default();
+    let custom = Settings::load(&state.dirs).await.client_id.is_some_and(|id| !id.trim().is_empty());
     Ok(json!({ "built_in": nyx_core::config::built_in_client_id().is_some(), "custom": custom }))
 }
 

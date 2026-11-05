@@ -1,6 +1,6 @@
 // The settings pages. Every control reads and writes one path in settings.json.
 
-const SET_TABS = [['account', 'Account'], ['skins', 'Skins'], ['general', 'General'], ['appearance', 'Appearance'], ['layout', 'Interface'], ['behavior', 'Behavior'], ['shortcuts', 'Shortcuts'], ['backup', 'Backup']];
+const SET_TABS = [['account', 'Account'], ['general', 'General'], ['appearance', 'Appearance'], ['layout', 'Interface'], ['behavior', 'Behavior'], ['shortcuts', 'Shortcuts'], ['backup', 'Backup']];
 let settingsTab = 'account';
 
 function buildSettingsTabs() {
@@ -25,7 +25,6 @@ function showSettingsTab(name) {
   const build = { appearance: buildAppearance, layout: buildInterface, behavior: buildBehavior, shortcuts: buildShortcuts, backup: buildBackup }[name];
   if (build) build($('#set-' + name));
   if (name === 'general') loadGeneral();
-  if (name === 'skins') loadSkins();
   if (name === 'account') showAccount();
 }
 

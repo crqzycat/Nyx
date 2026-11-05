@@ -12,6 +12,7 @@ function rerenderAll() {
   applyHomeLayout();
   loadHome();
   if (currentTab === 'stats') loadStats();
+  if (currentTab === 'skins') loadSkins();
   if (M.inst && currentTab === 'mdetail') { applyInstanceTabs(); renderMHeader(); renderMRows(); fillOptions(); }
 }
 
@@ -54,7 +55,7 @@ function qsScore(q, text) {
 function qsActions() {
   return [
     { label: tr('Home'), run: () => showTab('home') }, { label: tr('Library'), run: () => showTab('instances') },
-    { label: tr('Discover'), run: () => showTab('discover') }, { label: tr('Statistics'), run: () => showTab('stats') },
+    { label: tr('Discover'), run: () => showTab('discover') }, { label: tr('Skins'), run: () => showTab('skins') }, { label: tr('Statistics'), run: () => showTab('stats') },
     { label: tr('Settings'), run: () => showTab('settings') },
     { label: tr('New instance'), run: () => { showTab('instances'); openNew(); } },
     { label: tr('Check for updates'), run: () => { showTab('home'); $('#homeCheck').click(); } },

@@ -84,6 +84,7 @@ pub fn defaults() -> Value {
                 { "id": "home", "visible": true },
                 { "id": "instances", "visible": true },
                 { "id": "discover", "visible": true },
+                { "id": "skins", "visible": true },
                 { "id": "stats", "visible": true },
                 { "id": "settings", "visible": true }
             ],

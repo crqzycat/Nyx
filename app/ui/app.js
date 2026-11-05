@@ -27,6 +27,7 @@ function showTab(name) {
   if (name === 'home') loadHome();
   if (name === 'discover') initDiscover();
   if (name === 'stats') loadStats();
+  if (name === 'skins') loadSkins();
   if (name === 'settings') onSettingsShown();
   document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('active', tab.id === 'tab-' + name));
   markNav();
@@ -346,19 +347,31 @@ let loginInfo = null;
 $('#loginOpen').onclick = () => invoke('open_url', { url: loginInfo.url }).catch((e) => setStatus(String(e), true));
 $('#loginCopy').onclick = () => navigator.clipboard.writeText(loginInfo.code).then(() => setStatus('Code copied'));
 
+// The ID is never shown: the backend only says whether an own one is set.
 async function loadClientId() {
   try {
     const info = await invoke('get_client_info');
-    $('#clientId').value = info.custom;
+    $('#clientId').value = '';
+    $('#clientState').textContent = tr(info.custom ? 'Using your own Azure app. The ID stays hidden.' : 'Using the Nyx login.');
+    $('#resetClientId').disabled = !info.custom;
     const note = $('#loginNote');
     note.textContent = tr('This build has no Microsoft client ID. Developers: set CLIENT_ID in core/src/config.rs or enter one under General > Advanced.');
     note.style.display = info.built_in || info.custom ? 'none' : 'block';
   } catch (e) { /* ignore */ }
 }
 $('#saveClientId').onclick = async () => {
+  const value = $('#clientId').value.trim();
+  if (!value) { setStatus('Paste a client ID first, or use the Nyx default.', true); return; }
   try {
-    await invoke('save_client_id', { clientId: $('#clientId').value });
+    await invoke('save_client_id', { clientId: value });
     setStatus('Client ID saved');
+    loadClientId();
+  } catch (e) { setStatus(String(e), true); }
+};
+$('#resetClientId').onclick = async () => {
+  try {
+    await invoke('save_client_id', { clientId: '' });
+    setStatus('Back to the Nyx login');
     loadClientId();
   } catch (e) { setStatus(String(e), true); }
 };

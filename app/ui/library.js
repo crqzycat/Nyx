@@ -26,7 +26,16 @@ function promptDialog(title, value = '') {
 function normalizeList(list, ids) {
   const out = [];
   for (const e of Array.isArray(list) ? list : []) if (ids.includes(e.id) && !out.some((o) => o.id === e.id)) out.push({ id: e.id, visible: e.visible !== false });
-  for (const id of ids) if (!out.some((o) => o.id === id)) out.push({ id, visible: true });
+  // entries added in a newer version go behind their predecessor in the default order
+  ids.forEach((id, k) => {
+    if (out.some((o) => o.id === id)) return;
+    let at = 0;
+    for (let j = k - 1; j >= 0; j--) {
+      const p = out.findIndex((o) => o.id === ids[j]);
+      if (p >= 0) { at = p + 1; break; }
+    }
+    out.splice(at, 0, { id, visible: true });
+  });
   return out;
 }
 
@@ -35,6 +44,7 @@ const NAV = {
   home: { label: 'Home', icon: 'M3 11l9-8 9 8v10h-6v-6H9v6H3z' },
   instances: { label: 'Library', icon: 'M4.5 3h5a1.5 1.5 0 011.5 1.5v5A1.5 1.5 0 019.5 11h-5A1.5 1.5 0 013 9.5v-5A1.5 1.5 0 014.5 3zM14.5 3h5A1.5 1.5 0 0121 4.5v5a1.5 1.5 0 01-1.5 1.5h-5A1.5 1.5 0 0113 9.5v-5A1.5 1.5 0 0114.5 3zM4.5 13h5a1.5 1.5 0 011.5 1.5v5A1.5 1.5 0 019.5 21h-5A1.5 1.5 0 013 19.5v-5A1.5 1.5 0 014.5 13zM14.5 13h5a1.5 1.5 0 011.5 1.5v5a1.5 1.5 0 01-1.5 1.5h-5a1.5 1.5 0 01-1.5-1.5v-5a1.5 1.5 0 011.5-1.5z' },
   discover: { label: 'Discover', icon: 'M12 3a9 9 0 100 18 9 9 0 000-18zM15.5 8.5l-2 5-5 2 2-5z' },
+  skins: { label: 'Skins', icon: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0' },
   stats: { label: 'Statistics', icon: 'M5 20V10M12 20V4M19 20v-7' },
   settings: { label: 'Settings', icon: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4a2 2 0 100 4 2 2 0 000-4zM10 10a2 2 0 100 4 2 2 0 000-4zM18 16a2 2 0 100 4 2 2 0 000-4z' },
 };
