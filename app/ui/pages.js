@@ -31,6 +31,12 @@ async function loadStats() {
   renderStats();
 }
 $('#stInst').onchange = renderStats;
+{
+  let pending = null;
+  const redraw = () => { if (currentTab !== 'stats') return; clearTimeout(pending); pending = setTimeout(renderStats, 60); };
+  window.addEventListener('resize', redraw);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(redraw).observe($('#stChart').parentNode);
+}
 $('#stRange').onchange = renderStats;
 
 function weeklyBuckets(sessions, weeks) {
@@ -66,10 +72,12 @@ function renderStats() {
     card(fmtDur(Math.round(inRange / weeks)), 'Average per week'), card(String(count), 'Sessions in this range'));
 
   // bar chart
-  const W = 600, H = 200, padL = 34, padB = 24, padT = 16;
+  // Drawn at the real width, so text is never stretched; redrawn when the window size changes.
+  const svgNode = $('#stChart');
+  const W = Math.max(320, Math.round(svgNode.getBoundingClientRect().width || 600)), H = 200, padL = 40, padB = 24, padT = 16;
+  svgNode.setAttribute('viewBox', `0 0 ${W} ${H}`);
   const max = Math.max(3600, ...buckets.map((b) => b.secs));
   const hoursMax = Math.ceil(max / 3600);
-  const svgNode = $('#stChart');
   svgNode.replaceChildren();
   for (let g = 0; g <= 4; g++) {
     const y = padT + (H - padT - padB) * (1 - g / 4);
@@ -77,13 +85,14 @@ function renderStats() {
     svgNode.append(svgEl('text', { x: padL - 6, y: y + 4, 'text-anchor': 'end' }, `${Math.round((hoursMax * g) / 4 * 10) / 10}h`));
   }
   const slot = (W - padL) / buckets.length;
+  const labelEvery = Math.max(1, Math.ceil(52 / slot));
   buckets.forEach((b, k) => {
     const h = ((H - padT - padB) * b.secs) / (hoursMax * 3600);
     const x = padL + k * slot + slot * 0.15;
     const bar = svgEl('rect', { class: 'bar', x, y: H - padB - h, width: slot * 0.7, height: Math.max(h, b.secs ? 2 : 0), rx: 3 });
     bar.append(svgEl('title', {}, `${new Date(b.start).toLocaleDateString(locale())}: ${fmtDur(b.secs)}`));
     svgNode.append(bar);
-    if (weeks <= 12 || k % 2 === 0) svgNode.append(svgEl('text', { x: x + slot * 0.35, y: H - 8, 'text-anchor': 'middle' }, new Date(b.start).toLocaleDateString(locale(), { day: 'numeric', month: 'numeric' })));
+    if ((buckets.length - 1 - k) % labelEvery === 0) svgNode.append(svgEl('text', { x: x + slot * 0.35, y: H - 8, 'text-anchor': 'middle' }, new Date(b.start).toLocaleDateString(locale(), { day: 'numeric', month: 'numeric' })));
   });
   $('#stNote').textContent = tr('Weekly statistics are recorded from the first game you play with this version on. The total playtime includes earlier sessions.');
 
