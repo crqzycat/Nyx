@@ -238,9 +238,10 @@ function renderSkins() {
     : SK.acc.kind !== 'microsoft' ? 'Offline accounts have no skin. Sign in with a Microsoft account to use skins. You can still collect skins here.' : null;
   box.append(
     ...(notice ? [el('div', { className: 'note', style: 'margin-bottom:14px', textContent: notice })] : []),
-    bar, dropZone(),
+    capePreviewPanel(), bar, dropZone(),
     skinSection('your', 'Your skins', mine.length, mine, 'No skins yet. Add one above or steal one from a player.'),
-    skinSection('defaults', 'Default skins', defaults.length, defaults, 'The default skins could not be loaded.'));
+    skinSection('defaults', 'Default skins', defaults.length, defaults, 'The default skins could not be loaded.'),
+    ...capeSections());
 }
 
 async function loadSkins() {
@@ -251,6 +252,7 @@ async function loadSkins() {
   await loadDefaultSkins();
   try { await reloadEntries(); } catch (e) { SK.entries = []; setStatus(String(e), true); }
   renderSkins();
+  loadCapes().then(() => { if (currentTab === 'skins') renderSkins(); });
   if (!SK.canApply) return;
   // which skin is on the account right now? Unknown ones are added to "Your skins".
   let url = null;

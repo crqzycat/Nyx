@@ -1073,13 +1073,18 @@ fn online_token(identity: &Identity) -> Result<String, String> {
     }
 }
 
+/// The access token of the active Microsoft account.
+async fn account_token(state: &AppState) -> Result<String, String> {
+    let cid = client_id(&state.dirs).await.ok();
+    let identity = accounts::resolve(&state.client, &state.dirs, cid.as_deref()).await.map_err(err)?;
+    online_token(&identity)
+}
+
 /// Puts a skin on the active Microsoft account. `variant` is "classic" or "slim".
 async fn upload_skin(state: &AppState, bytes: Vec<u8>, variant: &str) -> Result<(), String> {
     ui_settings::check_skin_png(&bytes)?;
     let variant = if variant == "slim" { "slim" } else { "classic" };
-    let cid = client_id(&state.dirs).await.ok();
-    let identity = accounts::resolve(&state.client, &state.dirs, cid.as_deref()).await.map_err(err)?;
-    let token = online_token(&identity)?;
+    let token = account_token(state).await?;
     let form = reqwest::multipart::Form::new().text("variant", variant).part(
         "file",
         reqwest::multipart::Part::bytes(bytes).file_name("skin.png").mime_str("image/png").map_err(err)?,
@@ -1218,6 +1223,134 @@ async fn skin_steal(state: State<'_, AppState>, ui: State<'_, UiState>, name: St
     ui_settings::skin_add(&ui.paths, &png, &real_name, Some(if slim { "slim" } else { "classic" }), "stolen")
 }
 
+// ---------------------------------------------------------------------------------------------
+// capes
+// ---------------------------------------------------------------------------------------------
+
+fn png_data_url(bytes: &[u8]) -> String {
+    use base64::Engine as _;
+    format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+/// The capes the active Microsoft account owns, with their pictures.
+/// Returns `{ capes: [{ id, alias, active, image }] }`.
+#[tauri::command]
+async fn capes_owned(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let token = account_token(&state).await?;
+    let timeout = std::time::Duration::from_secs(15);
+    let res = state
+        .client
+        .get("https://api.minecraftservices.com/minecraft/profile")
+        .bearer_auth(&token)
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(err)?;
+    match res.status().as_u16() {
+        200 => {}
+        401 | 403 => return Err("Sign in again to load your capes".into()),
+        429 => return Err("Mojang is limiting requests right now. Try again in a minute.".into()),
+        code => return Err(format!("Mojang answered with an error ({code})")),
+    }
+    let profile: serde_json::Value = serde_json::from_slice(&res.bytes().await.map_err(err)?).map_err(err)?;
+    let mut out = Vec::new();
+    for c in ui_settings::parse_owned_capes(&profile) {
+        let url = c["url"].as_str().unwrap_or("").to_string();
+        let res = match state.client.get(&url).timeout(timeout).send().await {
+            Ok(r) if r.status().is_success() => r,
+            _ => continue, // one broken picture should not hide the other capes
+        };
+        let bytes = res.bytes().await.map_err(err)?;
+        if bytes.len() > 512 * 1024 {
+            continue;
+        }
+        out.push(json!({ "id": c["id"], "alias": c["alias"], "active": c["active"], "image": png_data_url(&bytes) }));
+    }
+    Ok(json!({ "capes": out }))
+}
+
+/// Shows one of the owned capes (`Some(id)`) or none (`None`).
+#[tauri::command]
+async fn cape_set_active(state: State<'_, AppState>, id: Option<String>) -> Result<(), String> {
+    let token = account_token(&state).await?;
+    let url = "https://api.minecraftservices.com/minecraft/profile/capes/active";
+    let timeout = std::time::Duration::from_secs(15);
+    let req = match &id {
+        Some(id) => {
+            if !ui_settings::valid_cape_id(id) {
+                return Err("Invalid cape".into());
+            }
+            state
+                .client
+                .put(url)
+                .header("Content-Type", "application/json")
+                .body(format!("{{\"capeId\":\"{id}\"}}"))
+        }
+        None => state.client.delete(url),
+    };
+    let res = req.bearer_auth(token).timeout(timeout).send().await.map_err(err)?;
+    if res.status().is_success() {
+        Ok(())
+    } else {
+        let code = res.status();
+        let body = res.text().await.unwrap_or_default();
+        Err(format!("Mojang refused the change ({code}). {}", body.chars().take(200).collect::<String>()))
+    }
+}
+
+/// The custom capes of the local library.
+#[tauri::command]
+fn capes_list(ui: State<'_, UiState>) -> Vec<serde_json::Value> {
+    ui_settings::capes_list(&ui.paths)
+}
+
+#[tauri::command]
+fn cape_add_file(ui: State<'_, UiState>, path: String) -> Result<serde_json::Value, String> {
+    let p = std::path::Path::new(&path);
+    if p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref() != Some("png") {
+        return Err("Choose a PNG file".into());
+    }
+    if std::fs::metadata(p).map_err(err)?.len() > 512 * 1024 {
+        return Err("The cape file is too large".into());
+    }
+    let bytes = std::fs::read(p).map_err(err)?;
+    let name = p.file_stem().and_then(|n| n.to_str()).unwrap_or("Cape").to_string();
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::cape_add(&ui.paths, &bytes, &name, None)
+}
+
+/// Dropped files and drawings from the editor: the page sends the bytes.
+/// `replace` is the id of the cape that is being edited.
+#[tauri::command]
+fn cape_add_data(ui: State<'_, UiState>, data: String, name: String, replace: Option<String>) -> Result<serde_json::Value, String> {
+    let bytes = decode_b64(&data)?;
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::cape_add(&ui.paths, &bytes, &name, replace.as_deref())
+}
+
+#[tauri::command]
+fn cape_remove(ui: State<'_, UiState>, id: String) -> Result<(), String> {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::cape_remove(&ui.paths, &id)
+}
+
+#[tauri::command]
+fn cape_rename(ui: State<'_, UiState>, id: String, name: String) -> Result<serde_json::Value, String> {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::cape_rename(&ui.paths, &id, &name)
+}
+
+/// Saves a custom cape as a PNG file, for mods that load their own capes.
+#[tauri::command]
+fn cape_export(ui: State<'_, UiState>, id: String, path: String) -> Result<(), String> {
+    let bytes = ui_settings::cape_bytes(&ui.paths, &id)?;
+    let p = std::path::Path::new(&path);
+    if p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref() != Some("png") {
+        return Err("The file name must end in .png".into());
+    }
+    ui_settings::write_atomic(p, &bytes)
+}
+
 fn main() {
     let state = AppState {
         dirs: Dirs::default_root().expect("could not find the home directory"),
@@ -1313,7 +1446,15 @@ fn main() {
             skin_update,
             skin_apply,
             skin_apply_data,
-            skin_steal
+            skin_steal,
+            capes_owned,
+            cape_set_active,
+            capes_list,
+            cape_add_file,
+            cape_add_data,
+            cape_remove,
+            cape_rename,
+            cape_export
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nyx");

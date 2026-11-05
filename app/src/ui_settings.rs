@@ -38,6 +38,9 @@ impl Paths {
     pub fn skins(&self) -> PathBuf {
         self.root.join("skins")
     }
+    pub fn capes(&self) -> PathBuf {
+        self.root.join("capes")
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -119,7 +122,7 @@ pub fn defaults() -> Value {
             },
             "confirmDialogs": { "delete": true, "update": true }
         },
-        "skins": { "sort": "added", "collapsed": { "your": false, "defaults": false } },
+        "skins": { "sort": "added", "collapsed": { "your": false, "defaults": false, "capes": false, "customCapes": false } },
         "language": "en",
         "shortcuts": {
             "quickSearch": "Ctrl+K",
@@ -828,6 +831,153 @@ pub fn parse_texture_profile(profile: &Value) -> Result<(String, bool), String> 
 }
 
 // ---------------------------------------------------------------------------------------------
+// capes: the ones the account owns (from Mojang) and a local library of custom capes
+// ---------------------------------------------------------------------------------------------
+
+const MAX_CAPES: usize = 100;
+
+/// A cape texture is a 64x32 PNG (Minecraft's own layout).
+pub fn check_cape_png(bytes: &[u8]) -> Result<(), String> {
+    const SIG: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    if bytes.len() < 33 || bytes[..8] != SIG {
+        return Err("This is not a PNG image".into());
+    }
+    if bytes.len() > 512 * 1024 {
+        return Err("The cape file is too large".into());
+    }
+    let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+    let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+    if w != 64 || h != 32 {
+        return Err(format!("A cape must be 64x32 pixels (this image is {w}x{h})"));
+    }
+    Ok(())
+}
+
+fn cape_index(paths: &Paths) -> Vec<Value> {
+    std::fs::read(paths.capes().join("index.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.get("capes").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+}
+
+fn write_cape_index(paths: &Paths, list: &[Value]) -> Result<(), String> {
+    let doc = json!({ "version": 1, "capes": list });
+    write_atomic(&paths.capes().join("index.json"), &serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?)
+}
+
+/// Custom capes, newest first, each with its image as a `data:` URL.
+pub fn capes_list(paths: &Paths) -> Vec<Value> {
+    cape_index(paths)
+        .into_iter()
+        .filter_map(|mut e| {
+            let id = e["id"].as_str()?.to_string();
+            if !valid_skin_id(&id) {
+                return None;
+            }
+            let bytes = std::fs::read(paths.capes().join(format!("{id}.png"))).ok()?;
+            e["image"] = json!(format!("data:image/png;base64,{}", B64.encode(bytes)));
+            Some(e)
+        })
+        .collect()
+}
+
+pub fn cape_bytes(paths: &Paths, id: &str) -> Result<Vec<u8>, String> {
+    if !valid_skin_id(id) {
+        return Err("Invalid cape".into());
+    }
+    std::fs::read(paths.capes().join(format!("{id}.png"))).map_err(|_| "This cape is not in your library any more".to_string())
+}
+
+/// Adds a cape. With `replace` the cape being edited is swapped in place (same spot, same date).
+/// The same image is never stored twice: the existing entry comes back with `existed: true`.
+pub fn cape_add(paths: &Paths, bytes: &[u8], name: &str, replace: Option<&str>) -> Result<Value, String> {
+    check_cape_png(bytes)?;
+    let id = format!("{:016x}", fnv64(bytes));
+    let mut list = cape_index(paths);
+    let old_pos = replace.and_then(|r| list.iter().position(|e| e["id"] == r));
+    if let Some(e) = list.iter().find(|e| e["id"] == id.as_str()) {
+        if old_pos.is_none() || list[old_pos.unwrap()]["id"] == id.as_str() {
+            let mut e = e.clone();
+            e["existed"] = json!(true);
+            return Ok(e);
+        }
+    }
+    if old_pos.is_none() && list.len() >= MAX_CAPES {
+        return Err(format!("You can keep up to {MAX_CAPES} custom capes. Remove some first."));
+    }
+    let added = old_pos.map(|p| list[p]["added"].clone()).unwrap_or_else(|| json!(now_secs()));
+    let entry = json!({ "id": id, "name": clean_skin_name(name), "added": added });
+    write_atomic(&paths.capes().join(format!("{id}.png")), bytes)?;
+    match old_pos {
+        Some(p) => {
+            let old_id = list[p]["id"].as_str().unwrap_or("").to_string();
+            list.retain(|e| e["id"] != id.as_str()); // another entry with the same picture is merged
+            let p = list.iter().position(|e| e["id"] == old_id.as_str()).unwrap_or(0);
+            list[p] = entry.clone();
+            if old_id != id && valid_skin_id(&old_id) {
+                let _ = std::fs::remove_file(paths.capes().join(format!("{old_id}.png")));
+            }
+        }
+        None => list.insert(0, entry.clone()),
+    }
+    write_cape_index(paths, &list)?;
+    let mut out = entry;
+    out["existed"] = json!(false);
+    Ok(out)
+}
+
+pub fn cape_remove(paths: &Paths, id: &str) -> Result<(), String> {
+    if !valid_skin_id(id) {
+        return Err("Invalid cape".into());
+    }
+    let mut list = cape_index(paths);
+    list.retain(|e| e["id"] != id);
+    write_cape_index(paths, &list)?;
+    let _ = std::fs::remove_file(paths.capes().join(format!("{id}.png")));
+    Ok(())
+}
+
+pub fn cape_rename(paths: &Paths, id: &str, name: &str) -> Result<Value, String> {
+    let mut list = cape_index(paths);
+    let e = list.iter_mut().find(|e| e["id"] == id).ok_or("This cape is not in your library any more")?;
+    e["name"] = json!(clean_skin_name(name));
+    let out = e.clone();
+    write_cape_index(paths, &list)?;
+    Ok(out)
+}
+
+/// Capes of the account from `GET /minecraft/profile`: `[{ id, alias, active, url }]`.
+/// Entries whose texture is not on Mojang's texture server are dropped.
+pub fn parse_owned_capes(profile: &Value) -> Vec<Value> {
+    let valid_id = |s: &str| !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    profile["capes"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter_map(|c| {
+                    let id = c["id"].as_str().filter(|i| valid_id(i))?;
+                    let url = c["url"].as_str()?;
+                    let rest = url
+                        .strip_prefix("https://textures.minecraft.net/")
+                        .or_else(|| url.strip_prefix("http://textures.minecraft.net/"))?;
+                    if rest.is_empty() || rest.contains(['?', '#', ' ']) {
+                        return None;
+                    }
+                    let alias: String = c["alias"].as_str().unwrap_or("Cape").chars().filter(|c| !c.is_control()).take(40).collect();
+                    Some(json!({ "id": id, "alias": alias, "active": c["state"] == "ACTIVE",
+                                 "url": format!("https://textures.minecraft.net/{rest}") }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn valid_cape_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+}
+
+// ---------------------------------------------------------------------------------------------
 // skin upload helpers
 // ---------------------------------------------------------------------------------------------
 
@@ -1128,6 +1278,56 @@ mod tests {
     fn fnv_matches_known_value() {
         assert_eq!(fnv64(b""), 0xcbf29ce484222325);
         assert_eq!(fnv64(b"a"), 0xaf63dc4c8601ec8c);
+    }
+
+    fn cape_png(w: u32, h: u32, salt: u8) -> Vec<u8> {
+        let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, b'I', b'H', b'D', b'R'];
+        png.extend_from_slice(&w.to_be_bytes());
+        png.extend_from_slice(&h.to_be_bytes());
+        png.extend_from_slice(&[salt; 20]);
+        png
+    }
+
+    #[test]
+    fn cape_library() {
+        let p = tmp("capelib");
+        assert!(check_cape_png(&cape_png(64, 32, 0)).is_ok());
+        assert!(check_cape_png(&cape_png(64, 64, 0)).is_err());
+        assert!(check_cape_png(b"nope").is_err());
+        let a = cape_add(&p, &cape_png(64, 32, 1), "First", None).unwrap();
+        assert_eq!(a["existed"], false);
+        assert_eq!(cape_add(&p, &cape_png(64, 32, 1), "dup", None).unwrap()["existed"], true);
+        let b = cape_add(&p, &cape_png(64, 32, 2), "Second", None).unwrap();
+        assert_eq!(capes_list(&p).len(), 2);
+        // editing swaps in place: same position, same date, old file gone
+        let a_id = a["id"].as_str().unwrap().to_string();
+        let edited = cape_add(&p, &cape_png(64, 32, 3), "First v2", Some(&a_id)).unwrap();
+        let list = capes_list(&p);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[1]["id"], edited["id"]);
+        assert_eq!(list[1]["added"], a["added"]);
+        assert!(cape_bytes(&p, &a_id).is_err());
+        assert!(cape_rename(&p, b["id"].as_str().unwrap(), "Renamed").is_ok());
+        cape_remove(&p, b["id"].as_str().unwrap()).unwrap();
+        assert_eq!(capes_list(&p).len(), 1);
+        assert!(cape_bytes(&p, "../x").is_err());
+    }
+
+    #[test]
+    fn owned_capes_parsing() {
+        let profile = json!({ "capes": [
+            { "id": "11111111-2222-3333-4444-555555555555", "state": "ACTIVE", "url": "http://textures.minecraft.net/texture/aaa", "alias": "Migrator" },
+            { "id": "22222222-2222-3333-4444-555555555555", "state": "INACTIVE", "url": "https://textures.minecraft.net/texture/bbb" },
+            { "id": "bad id", "state": "INACTIVE", "url": "https://textures.minecraft.net/texture/ccc" },
+            { "id": "33333333-2222-3333-4444-555555555555", "state": "INACTIVE", "url": "https://evil.example/texture/ddd" }
+        ] });
+        let list = parse_owned_capes(&profile);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["active"], true);
+        assert_eq!(list[0]["url"], "https://textures.minecraft.net/texture/aaa");
+        assert_eq!(list[1]["alias"], "Cape");
+        assert!(parse_owned_capes(&json!({})).is_empty());
+        assert!(valid_cape_id("11111111-2222") && !valid_cape_id("a\"b") && !valid_cape_id(""));
     }
 
     #[test]
