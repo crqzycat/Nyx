@@ -1064,10 +1064,10 @@ async fn read_screenshot(state: State<'_, AppState>, id: String, name: String) -
 
 /// The access token of an online identity.
 /// NOTE: this is the one place that depends on the field name inside `nyx_core`. If your session
-/// type calls it differently (for example `mc_token`), change it here.
+/// type calls it differently (it is `mc_access_token` here), change it here.
 fn online_token(identity: &Identity) -> Result<String, String> {
     match identity {
-        Identity::Online(a) => Ok(a.access_token.clone()),
+        Identity::Online(a) => Ok(a.mc_access_token.clone()),
         Identity::Offline(_) => Err("Changing the skin needs a Microsoft account".into()),
     }
 }
