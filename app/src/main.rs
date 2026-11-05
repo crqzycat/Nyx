@@ -1072,15 +1072,10 @@ fn online_token(identity: &Identity) -> Result<String, String> {
     }
 }
 
-/// Uploads a new skin for the active Microsoft account. `variant` is "classic" or "slim".
-#[tauri::command]
-async fn change_skin(state: State<'_, AppState>, path: String, variant: String) -> Result<(), String> {
-    let variant = match variant.as_str() {
-        "slim" => "slim",
-        _ => "classic",
-    };
-    let bytes = tokio::fs::read(&path).await.map_err(err)?;
+/// Puts a skin on the active Microsoft account. `variant` is "classic" or "slim".
+async fn upload_skin(state: &AppState, bytes: Vec<u8>, variant: &str) -> Result<(), String> {
     ui_settings::check_skin_png(&bytes)?;
+    let variant = if variant == "slim" { "slim" } else { "classic" };
     let cid = client_id(&state.dirs).await.ok();
     let identity = accounts::resolve(&state.client, &state.dirs, cid.as_deref()).await.map_err(err)?;
     let token = online_token(&identity)?;
@@ -1093,6 +1088,7 @@ async fn change_skin(state: State<'_, AppState>, path: String, variant: String) 
         .post("https://api.minecraftservices.com/minecraft/profile/skins")
         .bearer_auth(token)
         .multipart(form)
+        .timeout(std::time::Duration::from_secs(30))
         .send()
         .await
         .map_err(err)?;
@@ -1103,6 +1099,122 @@ async fn change_skin(state: State<'_, AppState>, path: String, variant: String) 
         let body = res.text().await.unwrap_or_default();
         Err(format!("Mojang refused the skin ({code}). {}", body.chars().take(200).collect::<String>()))
     }
+}
+
+/// Accepts raw base64 or a `data:...;base64,` URL.
+fn decode_b64(data: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine as _;
+    let raw = data.split_once(";base64,").map(|(_, d)| d).unwrap_or(data);
+    base64::engine::general_purpose::STANDARD.decode(raw.trim()).map_err(|_| "The image data is damaged".to_string())
+}
+
+/// Every skin the user added, newest first, with the image as a `data:` URL.
+#[tauri::command]
+fn skins_list(ui: State<'_, UiState>) -> Vec<serde_json::Value> {
+    ui_settings::skins_list(&ui.paths)
+}
+
+#[tauri::command]
+fn skin_add_file(ui: State<'_, UiState>, path: String) -> Result<serde_json::Value, String> {
+    let p = std::path::Path::new(&path);
+    if p.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).as_deref() != Some("png") {
+        return Err("Choose a PNG file".into());
+    }
+    if std::fs::metadata(p).map_err(err)?.len() > 1024 * 1024 {
+        return Err("The skin file is too large".into());
+    }
+    let bytes = std::fs::read(p).map_err(err)?;
+    let name = p.file_stem().and_then(|n| n.to_str()).unwrap_or("Skin").to_string();
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::skin_add(&ui.paths, &bytes, &name, None, "upload")
+}
+
+/// For files that were dropped on the page (the page sends the bytes).
+#[tauri::command]
+fn skin_add_data(ui: State<'_, UiState>, data: String, name: String) -> Result<serde_json::Value, String> {
+    let bytes = decode_b64(&data)?;
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::skin_add(&ui.paths, &bytes, &name, None, "upload")
+}
+
+/// The skin that is on the account right now, so it shows up in "Your skins".
+#[tauri::command]
+fn skin_register_current(ui: State<'_, UiState>, data_url: String) -> Result<serde_json::Value, String> {
+    let bytes = decode_b64(&data_url)?;
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    let entry = ui_settings::skin_add(&ui.paths, &bytes, "Current skin", None, "current")?;
+    if entry["existed"] == false {
+        if let Some(id) = entry["id"].as_str() {
+            ui_settings::skin_touch(&ui.paths, id);
+        }
+    }
+    Ok(entry)
+}
+
+#[tauri::command]
+fn skin_remove(ui: State<'_, UiState>, id: String) -> Result<(), String> {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::skin_remove(&ui.paths, &id)
+}
+
+#[tauri::command]
+fn skin_update(ui: State<'_, UiState>, id: String, name: Option<String>, variant: Option<String>) -> Result<serde_json::Value, String> {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::skin_update(&ui.paths, &id, name.as_deref(), variant.as_deref())
+}
+
+/// Puts a skin from the library on the account.
+#[tauri::command]
+async fn skin_apply(state: State<'_, AppState>, ui: State<'_, UiState>, id: String) -> Result<(), String> {
+    let (bytes, variant) = ui_settings::skin_bytes(&ui.paths, &id)?;
+    upload_skin(&state, bytes, &variant).await?;
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::skin_touch(&ui.paths, &id);
+    Ok(())
+}
+
+/// Puts one of the bundled default skins on the account (they are not stored in the library).
+#[tauri::command]
+async fn skin_apply_data(state: State<'_, AppState>, data: String, variant: String) -> Result<(), String> {
+    upload_skin(&state, decode_b64(&data)?, &variant).await
+}
+
+/// Looks up a player by name and stores their skin in the library.
+#[tauri::command]
+async fn skin_steal(state: State<'_, AppState>, ui: State<'_, UiState>, name: String) -> Result<serde_json::Value, String> {
+    let name = name.trim().to_string();
+    if !ui_settings::valid_player_name(&name) {
+        return Err("A player name has 1 to 16 letters, digits or underscores".into());
+    }
+    let timeout = std::time::Duration::from_secs(15);
+    let get = |url: String| {
+        let req = state.client.get(url).timeout(timeout);
+        async move {
+            let res = req.send().await.map_err(err)?;
+            match res.status().as_u16() {
+                200 => res.bytes().await.map(|b| b.to_vec()).map_err(err),
+                204 | 404 => Err("No player with that name was found".to_string()),
+                429 => Err("Mojang is limiting requests right now. Try again in a minute.".to_string()),
+                code => Err(format!("Mojang answered with an error ({code})")),
+            }
+        }
+    };
+    let found: serde_json::Value =
+        serde_json::from_slice(&get(format!("https://api.mojang.com/users/profiles/minecraft/{name}")).await?).map_err(err)?;
+    let uuid = found["id"].as_str().unwrap_or("").to_string();
+    if uuid.len() != 32 || !uuid.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("Mojang returned an unexpected answer".into());
+    }
+    let real_name = found["name"].as_str().unwrap_or(&name).to_string();
+    let profile: serde_json::Value =
+        serde_json::from_slice(&get(format!("https://sessionserver.mojang.com/session/minecraft/profile/{uuid}")).await?).map_err(err)?;
+    let (url, slim) = ui_settings::parse_texture_profile(&profile)?;
+    let png = get(url).await?;
+    if png.len() > 1024 * 1024 {
+        return Err("The skin file is too large".into());
+    }
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::skin_add(&ui.paths, &png, &real_name, Some(if slim { "slim" } else { "classic" }), "stolen")
 }
 
 fn main() {
@@ -1192,7 +1304,15 @@ fn main() {
             system_memory_mb,
             instance_created_times,
             read_screenshot,
-            change_skin
+            skins_list,
+            skin_add_file,
+            skin_add_data,
+            skin_register_current,
+            skin_remove,
+            skin_update,
+            skin_apply,
+            skin_apply_data,
+            skin_steal
         ])
         .run(tauri::generate_context!())
         .expect("error while running Nyx");

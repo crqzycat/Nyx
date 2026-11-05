@@ -35,6 +35,9 @@ impl Paths {
     pub fn stats(&self) -> PathBuf {
         self.root.join("stats.json")
     }
+    pub fn skins(&self) -> PathBuf {
+        self.root.join("skins")
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -115,6 +118,7 @@ pub fn defaults() -> Value {
             },
             "confirmDialogs": { "delete": true, "update": true }
         },
+        "skins": { "sort": "added", "collapsed": { "your": false, "defaults": false } },
         "language": "en",
         "shortcuts": {
             "quickSearch": "Ctrl+K",
@@ -440,11 +444,7 @@ pub fn import_background(paths: &Paths, src: &Path) -> Result<String, String> {
     image_mime(&ext).ok_or("Choose a PNG, JPG, WebP or GIF image")?;
     let bytes = read_limited(src, MAX_IMAGE_BYTES)?;
     // a name derived from the content: choosing the same image twice does not duplicate it
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in &bytes {
-        h = (h ^ *b as u64).wrapping_mul(0x100000001b3);
-    }
-    let name = format!("bg-{h:016x}.{ext}");
+    let name = format!("bg-{:016x}.{ext}", fnv64(&bytes));
     write_atomic(&paths.backgrounds().join(&name), &bytes)?;
     Ok(name)
 }
@@ -649,6 +649,181 @@ pub fn on_launch(settings: &Value) -> &'static str {
         Some("hide") => "hide",
         _ => "keep",
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// skin library: every skin the user added, kept in <config>/skins/<id>.png + index.json
+// ---------------------------------------------------------------------------------------------
+
+/// FNV-1a over the bytes. The UI computes the same value to recognise a skin it already knows.
+pub fn fnv64(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in bytes {
+        h = (h ^ *b as u64).wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+const MAX_SKINS: usize = 200;
+
+fn valid_skin_id(id: &str) -> bool {
+    id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+}
+
+/// true = slim (3 pixel arms). Uses the same check as the common skin viewers: the fourth
+/// arm column of a slim skin is fully transparent. Old 64x32 skins are always classic.
+pub fn detect_slim(bytes: &[u8]) -> Option<bool> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+    dec.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = dec.read_info().ok()?;
+    let mut buf = vec![0u8; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    if info.width != 64 || info.height != 64 {
+        return Some(false);
+    }
+    let (stride, alpha) = match info.color_type {
+        png::ColorType::Rgba => (4, 3),
+        png::ColorType::GrayscaleAlpha => (2, 1),
+        png::ColorType::Rgb | png::ColorType::Grayscale => return Some(false), // no transparency at all
+        _ => return None,
+    };
+    let transparent = |x0: usize, y0: usize, w: usize, h: usize| {
+        (y0..y0 + h).all(|y| (x0..x0 + w).all(|x| buf.get(y * info.line_size + x * stride + alpha) == Some(&0)))
+    };
+    Some(transparent(50, 16, 2, 4) && transparent(54, 20, 2, 12) && transparent(42, 48, 2, 4) && transparent(46, 52, 2, 12))
+}
+
+fn skin_index(paths: &Paths) -> Vec<Value> {
+    std::fs::read(paths.skins().join("index.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v.get("skins").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+}
+
+fn write_skin_index(paths: &Paths, list: &[Value]) -> Result<(), String> {
+    let doc = json!({ "version": 1, "skins": list });
+    write_atomic(&paths.skins().join("index.json"), &serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?)
+}
+
+fn clean_skin_name(name: &str) -> String {
+    let n: String = name.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(32).collect();
+    if n.is_empty() { "Skin".into() } else { n }
+}
+
+/// All skins, newest first, each with its image as a `data:` URL.
+pub fn skins_list(paths: &Paths) -> Vec<Value> {
+    skin_index(paths)
+        .into_iter()
+        .filter_map(|mut e| {
+            let id = e["id"].as_str()?.to_string();
+            if !valid_skin_id(&id) {
+                return None;
+            }
+            let bytes = std::fs::read(paths.skins().join(format!("{id}.png"))).ok()?;
+            e["image"] = json!(format!("data:image/png;base64,{}", B64.encode(bytes)));
+            Some(e)
+        })
+        .collect()
+}
+
+pub fn skin_bytes(paths: &Paths, id: &str) -> Result<(Vec<u8>, String), String> {
+    if !valid_skin_id(id) {
+        return Err("Invalid skin".into());
+    }
+    let entry = skin_index(paths).into_iter().find(|e| e["id"] == id).ok_or("This skin is not in your library any more")?;
+    let bytes = std::fs::read(paths.skins().join(format!("{id}.png"))).map_err(|e| e.to_string())?;
+    Ok((bytes, entry["variant"].as_str().unwrap_or("classic").to_string()))
+}
+
+/// Adds a skin. The same image is never stored twice: the existing entry comes back with `existed: true`.
+pub fn skin_add(paths: &Paths, bytes: &[u8], name: &str, variant: Option<&str>, source: &str) -> Result<Value, String> {
+    check_skin_png(bytes)?;
+    let id = format!("{:016x}", fnv64(bytes));
+    let mut list = skin_index(paths);
+    if let Some(e) = list.iter().find(|e| e["id"] == id.as_str()) {
+        let mut e = e.clone();
+        e["existed"] = json!(true);
+        return Ok(e);
+    }
+    if list.len() >= MAX_SKINS {
+        return Err(format!("You can keep up to {MAX_SKINS} skins. Remove some first."));
+    }
+    let variant = match variant {
+        Some("slim") => "slim",
+        Some("classic") => "classic",
+        _ => if detect_slim(bytes) == Some(true) { "slim" } else { "classic" },
+    };
+    let now = now_secs();
+    let entry = json!({ "id": id, "name": clean_skin_name(name), "variant": variant, "added": now, "lastUsed": 0, "source": source });
+    write_atomic(&paths.skins().join(format!("{id}.png")), bytes)?;
+    list.insert(0, entry.clone());
+    write_skin_index(paths, &list)?;
+    let mut out = entry;
+    out["existed"] = json!(false);
+    Ok(out)
+}
+
+pub fn skin_remove(paths: &Paths, id: &str) -> Result<(), String> {
+    if !valid_skin_id(id) {
+        return Err("Invalid skin".into());
+    }
+    let mut list = skin_index(paths);
+    list.retain(|e| e["id"] != id);
+    write_skin_index(paths, &list)?;
+    let _ = std::fs::remove_file(paths.skins().join(format!("{id}.png")));
+    Ok(())
+}
+
+pub fn skin_update(paths: &Paths, id: &str, name: Option<&str>, variant: Option<&str>) -> Result<Value, String> {
+    let mut list = skin_index(paths);
+    let e = list.iter_mut().find(|e| e["id"] == id).ok_or("This skin is not in your library any more")?;
+    if let Some(n) = name {
+        e["name"] = json!(clean_skin_name(n));
+    }
+    if let Some(v) = variant {
+        if v != "classic" && v != "slim" {
+            return Err("The model must be classic or slim".into());
+        }
+        e["variant"] = json!(v);
+    }
+    let out = e.clone();
+    write_skin_index(paths, &list)?;
+    Ok(out)
+}
+
+/// Remembers that the skin was just put on the account.
+pub fn skin_touch(paths: &Paths, id: &str) {
+    let mut list = skin_index(paths);
+    if let Some(e) = list.iter_mut().find(|e| e["id"] == id) {
+        e["lastUsed"] = json!(now_secs());
+        let _ = write_skin_index(paths, &list);
+    }
+}
+
+pub fn valid_player_name(name: &str) -> bool {
+    (1..=16).contains(&name.len()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Reads a session server profile and returns (https skin url, is slim).
+pub fn parse_texture_profile(profile: &Value) -> Result<(String, bool), String> {
+    let prop = profile["properties"]
+        .as_array()
+        .and_then(|p| p.iter().find(|p| p["name"] == "textures"))
+        .ok_or("This player has no skin data")?;
+    let raw = B64.decode(prop["value"].as_str().unwrap_or("")).map_err(|_| "The skin data is damaged".to_string())?;
+    let doc: Value = serde_json::from_slice(&raw).map_err(|_| "The skin data is damaged".to_string())?;
+    let skin = &doc["textures"]["SKIN"];
+    let url = skin["url"].as_str().ok_or("This player uses a default skin")?;
+    // only ever download from Mojang's texture server
+    let rest = url
+        .strip_prefix("https://textures.minecraft.net/")
+        .or_else(|| url.strip_prefix("http://textures.minecraft.net/"))
+        .ok_or("The skin is not on Mojang's texture server")?;
+    if rest.is_empty() || rest.contains(['?', '#', ' ']) {
+        return Err("The skin address is not valid".into());
+    }
+    Ok((format!("https://textures.minecraft.net/{rest}"), skin["metadata"]["model"] == "slim"))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -875,6 +1050,83 @@ mod tests {
         let p = tmp("nooverwrite");
         std::fs::write(p.settings(), r#"{"schemaVersion": 99}"#).unwrap();
         assert!(save(&p, &defaults()).is_err());
+    }
+
+    const DEFAULTS_DIR_SLIM: [(&str, &[u8]); 4] = [
+        ("alex", include_bytes!("../ui/skins/default/alex.png")),
+        ("efe", include_bytes!("../ui/skins/default/efe.png")),
+        ("makena", include_bytes!("../ui/skins/default/makena.png")),
+        ("noor", include_bytes!("../ui/skins/default/noor.png")),
+    ];
+    const DEFAULTS_DIR_WIDE: [(&str, &[u8]); 5] = [
+        ("steve", include_bytes!("../ui/skins/default/steve.png")),
+        ("ari", include_bytes!("../ui/skins/default/ari.png")),
+        ("kai", include_bytes!("../ui/skins/default/kai.png")),
+        ("sunny", include_bytes!("../ui/skins/default/sunny.png")),
+        ("zuri", include_bytes!("../ui/skins/default/zuri.png")),
+    ];
+
+    #[test]
+    fn slim_detection_on_the_default_skins() {
+        for (n, b) in DEFAULTS_DIR_SLIM {
+            assert!(check_skin_png(b).is_ok(), "{n}");
+            assert_eq!(detect_slim(b), Some(true), "{n} should be slim");
+        }
+        for (n, b) in DEFAULTS_DIR_WIDE {
+            assert_eq!(detect_slim(b), Some(false), "{n} should be classic");
+        }
+    }
+
+    #[test]
+    fn skin_library_add_dedupe_update_remove() {
+        let p = tmp("skinlib");
+        let alex = DEFAULTS_DIR_SLIM[0].1;
+        let steve = DEFAULTS_DIR_WIDE[0].1;
+        let a = skin_add(&p, alex, "  My Alex ", None, "upload").unwrap();
+        assert_eq!(a["variant"], "slim");
+        assert_eq!(a["existed"], false);
+        let again = skin_add(&p, alex, "other name", None, "upload").unwrap();
+        assert_eq!(again["existed"], true);
+        assert_eq!(again["id"], a["id"]);
+        skin_add(&p, steve, "Steve", Some("slim"), "stolen").unwrap();
+        let list = skins_list(&p);
+        assert_eq!(list.len(), 2);
+        assert!(list[0]["image"].as_str().unwrap().starts_with("data:image/png;base64,"));
+        let id = a["id"].as_str().unwrap().to_string();
+        assert!(skin_update(&p, &id, Some("Renamed"), Some("classic")).is_ok());
+        assert!(skin_update(&p, &id, None, Some("weird")).is_err());
+        skin_touch(&p, &id);
+        let (bytes, variant) = skin_bytes(&p, &id).unwrap();
+        assert_eq!(bytes, alex);
+        assert_eq!(variant, "classic");
+        assert!(skin_bytes(&p, "../../etc/passwd").is_err());
+        skin_remove(&p, &id).unwrap();
+        assert_eq!(skins_list(&p).len(), 1);
+        assert!(skin_add(&p, b"not a png", "x", None, "upload").is_err());
+    }
+
+    #[test]
+    fn texture_profile_parsing() {
+        let tex = |url: &str, model: Option<&str>| {
+            let mut skin = json!({ "url": url });
+            if let Some(m) = model { skin["metadata"] = json!({ "model": m }); }
+            let doc = json!({ "textures": { "SKIN": skin } }).to_string();
+            json!({ "properties": [ { "name": "textures", "value": B64.encode(doc) } ] })
+        };
+        let (url, slim) = parse_texture_profile(&tex("http://textures.minecraft.net/texture/abc123", Some("slim"))).unwrap();
+        assert_eq!(url, "https://textures.minecraft.net/texture/abc123");
+        assert!(slim);
+        assert!(!parse_texture_profile(&tex("https://textures.minecraft.net/texture/x", None)).unwrap().1);
+        assert!(parse_texture_profile(&tex("https://evil.example/texture/x", None)).is_err());
+        assert!(parse_texture_profile(&tex("https://textures.minecraft.net/texture/x?a=b", None)).is_err());
+        assert!(parse_texture_profile(&json!({ "properties": [] })).is_err());
+        assert!(valid_player_name("Crqzy_Cat") && !valid_player_name("a b") && !valid_player_name("") && !valid_player_name("waytoolongplayername"));
+    }
+
+    #[test]
+    fn fnv_matches_known_value() {
+        assert_eq!(fnv64(b""), 0xcbf29ce484222325);
+        assert_eq!(fnv64(b"a"), 0xaf63dc4c8601ec8c);
     }
 
     #[test]

@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = {
     updates: { checkOnStart: false, intervalHours: 0, autoUpdateMods: false, lastCheck: 0 },
     confirmDialogs: { delete: true, update: true },
   },
+  skins: { sort: 'added', collapsed: { your: false, defaults: false } },
   language: 'en',
   shortcuts: { quickSearch: 'Ctrl+K', goHome: '', goLibrary: '', goDiscover: '', goSettings: '', newInstance: '', checkUpdates: '' },
   instances: {},
