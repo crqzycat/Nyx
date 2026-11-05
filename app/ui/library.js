@@ -165,8 +165,13 @@ function syncLibToolbar() {
   $('#libTag').style.display = tags.length ? '' : 'none';
 }
 
+// The toolbar is optional (settings > Interface > Library). While it is hidden, its filters are off too.
+const toolbarShown = () => !!S.data.library.showToolbar;
+
 function renderLibrary() {
   if (!$('#libToolbar').children.length) buildLibToolbar();
+  $('#libToolbar').style.display = toolbarShown() ? '' : 'none';
+  if (!toolbarShown()) LIB.search = '';
   syncLibToolbar();
   renderLibraryItems();
 }
@@ -175,7 +180,7 @@ function visibleInstances() {
   const L = S.data.library;
   return sortedInstances(LIB.list).filter((i) => {
     const m = peekMeta(i.id);
-    if (L.tagFilter && !(m.tags || []).includes(L.tagFilter)) return false;
+    if (toolbarShown() && L.tagFilter && !(m.tags || []).includes(L.tagFilter)) return false;
     if (!LIB.search) return true;
     return [i.name, i.mc_version, loaderLabel(i), ...(m.tags || [])].join(' ').toLowerCase().includes(LIB.search);
   });
@@ -188,7 +193,7 @@ function renderLibraryItems() {
   grid.replaceChildren();
   const shown = visibleInstances();
   const groups = L.groups;
-  const filtering = !!(LIB.search || L.tagFilter);
+  const filtering = !!(LIB.search || (toolbarShown() && L.tagFilter));
   const buckets = new Map(groups.map((g) => [g.id, []]));
   const loose = [];
   for (const i of shown) {

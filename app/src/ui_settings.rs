@@ -73,7 +73,8 @@ pub fn defaults() -> Value {
             "favoritesFirst": true,
             "groups": [],
             "order": [],
-            "tagFilter": ""
+            "tagFilter": "",
+            "showToolbar": false
         },
         "sidebar": {
             "items": [

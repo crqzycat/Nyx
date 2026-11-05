@@ -297,6 +297,8 @@ function buildInterface(box) {
       rangeCtl('Recently played', 'home.recentCount', { min: 1, max: 20, fmt: (v) => String(v) }, () => {}),
       orderList('home.sections', ['recent', 'updates', 'packs'], (id) => tr({ recent: 'Jump back in', updates: 'Updates', packs: 'Popular modpacks' }[id]), { after: applyHomeLayout })),
     panel('Library',
+      swCtl('Show toolbar above the library', 'library.showToolbar', renderLibrary, 'View, size, sorting, filter and groups. These can also be set here.'),
+      ctl('Groups', el('button', { className: 'm-btn', textContent: '+ Group', onclick: newGroup })),
       selCtl('View', 'library.view', [['cards', 'Cards'], ['list', 'List'], ['compact', 'Compact']], renderLibrary),
       selCtl('Sort by', 'library.sortBy', [['lastPlayed', 'Last played'], ['name', 'Name'], ['playtime', 'Playtime'], ['created', 'Created'], ['manual', 'Manual order']], renderLibrary),
       swCtl('Favorites first', 'library.favoritesFirst', renderLibrary),

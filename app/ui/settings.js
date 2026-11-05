@@ -13,7 +13,7 @@ const DEFAULT_SETTINGS = {
     background: { type: 'none', value: '', gradient: { from: '#2a1458', to: '#0d0b14', angle: 135 }, blur: 12, panelOpacity: 0.85, instanceBanner: true },
     radius: 12, density: 'comfortable', fontFamily: 'system', customFont: '', fontSize: 14, uiScale: 1.0, animations: true, buttonStyle: '3d',
   },
-  library: { view: 'cards', cardSize: 220, cardFields: ['playtime', 'loader', 'version'], sortBy: 'lastPlayed', favoritesFirst: true, groups: [], order: [], tagFilter: '' },
+  library: { view: 'cards', cardSize: 220, cardFields: ['playtime', 'loader', 'version'], sortBy: 'lastPlayed', favoritesFirst: true, groups: [], order: [], tagFilter: '', showToolbar: false },
   sidebar: {
     items: [{ id: 'home', visible: true }, { id: 'instances', visible: true }, { id: 'discover', visible: true }, { id: 'stats', visible: true }, { id: 'settings', visible: true }],
     iconsOnly: true, pinnedInstances: [],
