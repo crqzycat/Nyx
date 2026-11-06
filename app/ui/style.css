@@ -172,7 +172,7 @@
   .m-btn.accent { background:var(--accent); color:var(--on-accent); border-color:transparent; font-weight:600; }
   .m-btn.accent:hover:not(:disabled) { background:var(--accent2); }
   .m-table { border:1px solid var(--line); border-radius:calc(14px * var(--rs)); overflow:hidden; background:var(--panel-s); }
-  .m-row { display:grid; grid-template-columns:var(--m-cols, 30px minmax(0,2fr) minmax(0,1.3fr) auto); gap:14px; align-items:center; padding:calc(10px * var(--d)) calc(14px * var(--d)); border-top:1px solid var(--line); }
+  .m-row { display:grid; grid-template-columns:var(--m-cols, 30px minmax(0,2fr) minmax(0,1.3fr) var(--m-actions-w, 190px)); gap:14px; align-items:center; padding:calc(10px * var(--d)) calc(14px * var(--d)); border-top:1px solid var(--line); }
   .m-row.m-head { border-top:0; color:var(--dim); font-size:calc(12px * var(--fz)); font-weight:600; background:var(--card-s); }
   .m-row.off .m-name, .m-row.off .m-col-ver { opacity:.5; }
   .m-name { display:flex; align-items:center; gap:10px; min-width:0; }
@@ -207,7 +207,7 @@
   .tc-classic i:first-child { flex:.5; background:var(--accent); }
   @media (max-width: 760px) {
     .m-col-ver { display:none; }
-    .m-row { grid-template-columns:30px minmax(0,1fr) auto; }
+    .m-row { grid-template-columns:30px minmax(0,1fr) var(--m-actions-w, 190px) !important; }
     .theme-cards { grid-template-columns:1fr; }
   }
 
@@ -411,7 +411,9 @@
   .te-preview { border:1px solid var(--line); border-radius:calc(14px * var(--rs)); padding:14px; display:flex; gap:12px; align-items:center; background:var(--card-s); }
 
   /* instance page: tags, banner */
-  .m-header { position:relative; overflow:hidden; }
+  /* overflow:hidden (for the banner) would let a flex item shrink to nothing in a short window */
+  .m-header { position:relative; overflow:hidden; flex-shrink:0; }
+  .m-crumbs, .m-tabs, .m-toolbar, .m-chips, .m-banner { flex-shrink:0; }
   .m-header > *:not(.m-bannerbg) { position:relative; z-index:1; }
   .m-bannerbg { position:absolute !important; inset:-20px; background-size:cover; background-position:center; filter:blur(22px) saturate(1.25); opacity:.38; z-index:0; }
   .m-tags { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }

@@ -1094,7 +1094,11 @@ const mCols = () => (S.data.instancePage.contentColumns || []).filter((c) => M_C
 
 function renderMHead() {
   const cols = mCols();
-  $('#mTable').style.setProperty('--m-cols', ['30px', 'minmax(0,2fr)', ...cols.map(() => 'minmax(0,1fr)'), 'auto'].join(' '));
+  // The actions column has a fixed width, so the other columns line up from row to row
+  // (with "auto" every row got its own width, depending on whether it has an Update button).
+  const actionsW = M.items.some(mHasUpdate) ? 300 : 196;
+  $('#mTable').style.setProperty('--m-actions-w', actionsW + 'px');
+  $('#mTable').style.setProperty('--m-cols', ['30px', 'minmax(0,2fr)', ...cols.map(() => 'minmax(0,1fr)'), 'var(--m-actions-w)'].join(' '));
   const all = el('input', { type: 'checkbox', id: 'mSelAll' });
   all.onchange = (e) => {
     for (const m of mShown()) {
