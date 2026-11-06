@@ -406,6 +406,7 @@ function showCtx(x, y, i) {
     item(m.favorite ? 'Remove from favorites' : 'Add to favorites', () => toggleFavorite(i.id)),
     item(pinned ? 'Unpin from sidebar' : 'Pin to sidebar', () => pinToggle(i.id)),
     item('Edit look and tags…', () => openInstanceTab(i.id, 'options')),
+    item('Add favorites…', () => offerFavorites(i, { force: true })),
     ...(groups.length ? [el('div', { className: 'sep' }), el('div', { className: 'lbl', textContent: 'Move to group' }),
       ...groups.map((g) => item((m.group === g.id ? '✓ ' : '') + g.name, () => setGroup(i.id, g.id))),
       item((m.group ? '' : '✓ ') + tr('Ungrouped'), () => setGroup(i.id, null))] : []),

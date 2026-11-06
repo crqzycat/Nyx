@@ -129,6 +129,7 @@
       </div>
       <div id="set-appearance" class="set-wrap" style="display:none"></div>
       <div id="set-layout" class="set-wrap" style="display:none"></div>
+      <div id="set-favorites" class="set-wrap" style="display:none"></div>
       <div id="set-behavior" class="set-wrap" style="display:none"></div>
       <div id="set-shortcuts" class="set-wrap" style="display:none"></div>
       <div id="set-backup" class="set-wrap" style="display:none"></div>
@@ -375,6 +376,8 @@
 <div id="qs" hidden><div class="qs-box"><input id="qsInput" placeholder="Search instances and actions…" autocomplete="off"><div class="qs-list" id="qsList"></div><div class="qs-hint"><span><kbd>↑</kbd> <kbd>↓</kbd> Move</span><span><kbd>Enter</kbd> Start</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> Open</span><span><kbd>Esc</kbd> Close</span></div></div></div>
 <div id="viewer" hidden><img id="vImg" alt=""><div class="bar"><button id="vPrev">‹</button><span id="vName"></span><button id="vNext">›</button><button id="vFolder">Show in Explorer</button><button id="vDelete">Delete</button><button id="vClose">Close</button></div></div>
 
+<dialog id="favDialog" class="fav-dialog"><div class="dbody" id="favBody"></div></dialog>
+
 <dialog id="capeEditor" class="cape-editor"><div class="dbody" id="ceBody"></div></dialog>
 
 <dialog id="promptDialog">
@@ -482,6 +485,7 @@
 <script src="pages.js"></script>
 <script src="skins.js"></script>
 <script src="capes.js"></script>
+<script src="favorites.js"></script>
 <script src="settingsui.js"></script>
 <script src="extras.js"></script>
 <script src="boot.js"></script>

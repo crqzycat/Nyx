@@ -516,3 +516,17 @@
   .ce-side { display:flex; flex-direction:column; gap:6px; align-items:center; width:140px; flex-shrink:0; }
   .ce-side canvas { image-rendering:pixelated; }
   #cePrevFlat { width:80px; height:128px; }
+
+  /* favorites */
+  .fav-star { color:var(--dim); font-size:calc(17px * var(--fz)); }
+  .fav-star.on { color:#facc15; }
+  .fav-lists { display:flex; flex-direction:column; gap:calc(8px * var(--d)); }
+  .fav-lists.scroll { max-height:46vh; overflow:auto; padding-right:4px; }
+  .fav-kind { display:flex; gap:8px; align-items:baseline; font-weight:700; color:var(--accent2); margin-top:6px; }
+  .fav-kind .count { color:var(--dim); font-weight:400; }
+  .fav-search { display:flex; gap:10px; }
+  .fav-search input { flex:1; }
+  .fav-results { display:flex; flex-direction:column; gap:calc(8px * var(--d)); }
+  .item.off { opacity:.55; }
+  .item.ok .d { color:#22c55e; }
+  dialog.fav-dialog { width:min(94vw, 560px); max-height:90vh; }

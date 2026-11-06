@@ -2,6 +2,7 @@
 (async function boot() {
   indexStatic(); // remember the English text of the static markup
   await loadSettings();
+  sanitizeFavorites();
   if (S.firstRun && (navigator.language || '').toLowerCase().startsWith('de')) S.data.language = 'de';
   setLanguage(S.data.language);
   await loadThemes();

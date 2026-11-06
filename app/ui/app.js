@@ -335,10 +335,12 @@ function openNew() {
 $('#newLoader').onchange = loadVersions;
 $('#newCancel').onclick = () => $('#newDialog').close();
 $('#newForm').onsubmit = async () => {
+  let created = null;
   try {
-    await invoke('create_instance', { name: $('#newName').value, mcVersion: $('#newVersion').value, loader: $('#newLoader').value });
+    created = await invoke('create_instance', { name: $('#newName').value, mcVersion: $('#newVersion').value, loader: $('#newLoader').value });
   } catch (e) { setStatus(String(e), true); }
-  refresh();
+  await refresh();
+  if (created) offerFavorites(created);
 };
 
 
@@ -668,6 +670,7 @@ function renderResults() {
       el('div', { className: 'grow' },
         el('div', { className: 't', textContent: h.title }),
         el('div', { className: 'd', textContent: h.description })),
+      ...(favKindOk(ctx().kind) ? [favStar(h, ctx().kind)] : []),
       btn));
   }
 }
@@ -1127,6 +1130,7 @@ function renderMRows(emptyText) {
     const actions = [];
     if (mHasUpdate(m)) actions.push(el('button', { className: 'm-btn accent', textContent: 'Update', title: t('Update to {0}', [info.version_number]), onclick: () => mUpdateOne(m) }));
     if (m.project_id || info) actions.push(el('button', { className: 'm-icon-btn', title: 'Switch version', onclick: () => mOpenVersions(m) }, svg(ICON_SWAP)));
+    if (m.project_id && favKindOk(m.kind)) actions.push(favStar({ project_id: m.project_id, title: mName(m), icon_url: m.icon_url, slug: '' }, m.kind));
     actions.push(el('label', { className: 'switch', title: m.enabled ? 'Disable' : 'Enable' },
       el('input', { type: 'checkbox', checked: m.enabled, onchange: (e) => mToggle(m, e.target.checked) }),
       el('span', { className: 'slider' })));
@@ -1365,6 +1369,7 @@ function renderBResults() {
         el('div', { className: 't', textContent: h.title }),
         el('div', { className: 'd', textContent: t('by {0} · {1} downloads', [h.author, fmtCount(h.downloads)]) }),
         el('div', { className: 'd', textContent: h.description })),
+      ...(favKindOk(B.kind) ? [favStar(h, B.kind)] : []),
       btn));
   }
 }
@@ -1692,6 +1697,7 @@ function hitRow(h, type, onInstall) {
       el('div', { className: 't', textContent: h.title }),
       el('div', { className: 'd', textContent: t('by {0} · {1} downloads', [h.author, fmtCount(h.downloads)]) }),
       el('div', { className: 'd', textContent: h.description })),
+    ...(favKindOk(type) ? [favStar(h, type)] : []),
     el('button', { className: 'm-btn', textContent: 'View', onclick: () => invoke('open_url', { url: `https://modrinth.com/${type}/${h.slug}` }).catch((e) => setStatus(String(e), true)) }),
     el('button', { className: 'primary small', textContent: 'Install', onclick: () => onInstall(h) }));
 }
