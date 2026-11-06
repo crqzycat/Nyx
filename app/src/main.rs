@@ -297,6 +297,32 @@ async fn search_mods(
     .map_err(err)
 }
 
+/// Like `search_mods`, but with the total number of hits so the page can show page numbers.
+#[tauri::command]
+async fn search_mods_page(
+    state: State<'_, AppState>,
+    id: String,
+    kind: Kind,
+    query: String,
+    offset: u32,
+) -> Result<modrinth::SearchPage, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    if kind == Kind::Mod && instance.loader == Loader::Vanilla {
+        return Err("Mods need a mod loader. Create an instance with Fabric, Quilt, Forge or NeoForge.".into());
+    }
+    modrinth::search_page(
+        &state.client,
+        &query,
+        kind.project_type(),
+        Some(&instance.mc_version),
+        kind.loaders(instance.loader),
+        None,
+        offset,
+    )
+    .await
+    .map_err(err)
+}
+
 #[tauri::command]
 async fn list_mods(
     state: State<'_, AppState>,
@@ -415,6 +441,18 @@ async fn search_modpacks(
     offset: u32,
 ) -> Result<Vec<SearchHit>, String> {
     modrinth::search(&state.client, &query, "modpack", None, Some(&modpack::MODPACK_LOADERS), offset)
+        .await
+        .map_err(err)
+}
+
+/// Like `search_modpacks`, but with the total number of hits.
+#[tauri::command]
+async fn search_modpacks_page(
+    state: State<'_, AppState>,
+    query: String,
+    offset: u32,
+) -> Result<modrinth::SearchPage, String> {
+    modrinth::search_page(&state.client, &query, "modpack", None, Some(&modpack::MODPACK_LOADERS), None, offset)
         .await
         .map_err(err)
 }
@@ -1447,6 +1485,8 @@ fn main() {
             skin_apply,
             skin_apply_data,
             skin_steal,
+            search_mods_page,
+            search_modpacks_page,
             capes_owned,
             cape_set_active,
             capes_list,

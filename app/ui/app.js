@@ -635,15 +635,21 @@ async function openVersions(m) {
 }
 $('#versionClose').onclick = () => $('#versionDialog').close();
 
-async function searchContent() {
+let contentPage = 1, contentTotal = 0;
+
+async function searchContent(keepPage = false) {
+  if (!keepPage) contentPage = 1;
   const s = snap();
   let list = [];
   try {
-    list = await invoke('search_mods', { id: current.id, kind, query: $('#modSearch').value.trim(), offset: 0 });
-  } catch (e) { setStatus(String(e), true); }
+    const res = await invoke('search_mods_page', { id: current.id, kind, query: $('#modSearch').value.trim(), offset: (contentPage - 1) * PAGE });
+    list = res.hits;
+    contentTotal = res.total_hits;
+  } catch (e) { setStatus(String(e), true); contentTotal = 0; }
   if (stale(s)) return;
   hits = list;
   renderResults();
+  renderPagerInto($('#modPager'), contentPage, contentTotal, (n) => { contentPage = n; searchContent(true); $('#results').scrollTop = 0; });
 }
 
 // Installs run one after another. Keys look like "<instance>:<kind>:<world>:<project>".
@@ -837,15 +843,23 @@ async function showLaunchers() {
 $('#impLauncher').onclick = showLaunchers;
 
 let packTimer = null;
-async function searchPacks() {
+let packPage = 1;
+
+async function searchPacks(keepPage = false) {
+  if (!keepPage) packPage = 1;
   const box = $('#packResults');
   let list = [];
+  let total = 0;
   try {
-    list = await invoke('search_modpacks', { query: $('#packSearch').value.trim(), offset: 0 });
+    const res = await invoke('search_modpacks_page', { query: $('#packSearch').value.trim(), offset: (packPage - 1) * PAGE });
+    list = res.hits;
+    total = res.total_hits;
   } catch (e) {
     box.replaceChildren(el('p', { className: 'note', textContent: String(e) }));
+    $('#packPager').replaceChildren();
     return;
   }
+  renderPagerInto($('#packPager'), packPage, total, (n) => { packPage = n; searchPacks(true); box.scrollTop = 0; });
   if (!list.length) { box.replaceChildren(el('p', { className: 'note', textContent: 'No modpacks found.' })); return; }
   box.replaceChildren(...list.map((h) => el('div', { className: 'item' },
     icon(h.icon_url),
@@ -1284,7 +1298,7 @@ async function mOpenVersions(m) {
 }
 
 // --- add content (browse Modrinth for this instance)
-const B = { kind: 'mod', world: null, hits: [], installed: new Set(), timer: null, token: 0 };
+const B = { kind: 'mod', world: null, hits: [], installed: new Set(), timer: null, token: 0, page: 1, total: 0 };
 const BQ = { queue: [], keys: new Set(), running: null, busy: false };
 const bKey = (h) => `${M.inst.id}:${B.kind}:${B.kind === 'datapack' ? B.world : ''}:${h.project_id}`;
 const bCtx = () => ({ id: M.inst.id, kind: B.kind, world: B.kind === 'datapack' ? B.world : null });
@@ -1299,6 +1313,7 @@ $('#mAdd').onclick = openAdd;
 $('#addClose').onclick = () => $('#addDialog').close();
 
 async function setBKind(k) {
+  B.page = 1;
   B.kind = k;
   document.querySelectorAll('#addChips .m-chip').forEach((c) => c.classList.toggle('active', c.dataset.k === k));
   $('#addWorld').style.display = k === 'datapack' ? 'inline-block' : 'none';
@@ -1335,9 +1350,12 @@ async function loadBInstalled(token) {
 async function bSearch(token = B.token) {
   let hits = [];
   try {
-    hits = await invoke('search_mods', { id: M.inst.id, kind: B.kind, query: $('#addSearch').value.trim(), offset: 0 });
+    const res = await invoke('search_mods_page', { id: M.inst.id, kind: B.kind, query: $('#addSearch').value.trim(), offset: (B.page - 1) * PAGE });
+    hits = res.hits;
+    B.total = res.total_hits;
   } catch (e) {
     $('#addResults').replaceChildren(el('p', { className: 'note', textContent: String(e) }));
+    $('#addPager').replaceChildren();
     return;
   }
   if (token !== B.token) return;
@@ -1346,7 +1364,7 @@ async function bSearch(token = B.token) {
 }
 $('#addSearch').oninput = () => {
   clearTimeout(B.timer);
-  B.timer = setTimeout(() => bSearch(), 350);
+  B.timer = setTimeout(() => { B.page = 1; bSearch(); }, 350);
 };
 
 function fmtCount(n) {
@@ -1356,6 +1374,7 @@ function fmtCount(n) {
 }
 
 function renderBResults() {
+  renderPagerInto($('#addPager'), B.page, B.total, (n) => { B.page = n; bSearch(); $('#addResults').scrollTop = 0; });
   const box = $('#addResults');
   if (!B.hits.length) { if (box.children.length && !box.querySelector('.item')) return; box.replaceChildren(); }
   else box.replaceChildren();
@@ -1844,31 +1863,36 @@ $('#dSearch').oninput = () => {
   clearTimeout(D.timer);
   D.timer = setTimeout(() => { D.page = 1; discoverSearch(false); }, 350);
 };
-$('#dMore').onclick = () => discoverSearch(true);
 
-// Modern layout: numbered pages like on Modrinth. Classic layout: "Load more".
-function renderPager() {
-  const box = $('#dPager');
+// Numbered pages like on Modrinth, used by every search list: ‹ 1 … 4 5 [6] 7 8 … 99 ›
+// Modrinth only serves the first 10,000 results, so the last page is capped.
+function renderPagerInto(box, page, total, go) {
   box.replaceChildren();
-  const last = Math.max(1, Math.ceil(Math.min(D.total, 9900) / PAGE));
+  const last = Math.max(1, Math.ceil(Math.min(total, 9900) / PAGE));
   if (last <= 1) return;
-  const go = (n) => { D.page = n; discoverSearch(false); $('#dResults').scrollTop = 0; };
-  box.append(el('button', { className: 'm-btn', textContent: '‹', disabled: D.page === 1, onclick: () => go(D.page - 1) }));
-  const shown = [...new Set([1, last, ...[-2, -1, 0, 1, 2].map((d) => D.page + d)])].filter((n) => n >= 1 && n <= last).sort((a, b) => a - b);
+  const nav = (n) => () => go(n);
+  box.append(
+    el('button', { className: 'm-btn', textContent: '«', title: 'First page', disabled: page === 1, onclick: nav(1) }),
+    el('button', { className: 'm-btn', textContent: '‹', title: 'Previous page', disabled: page === 1, onclick: nav(page - 1) }));
+  const shown = [...new Set([1, last, ...[-2, -1, 0, 1, 2].map((d) => page + d)])].filter((n) => n >= 1 && n <= last).sort((a, b) => a - b);
   let prev = 0;
   for (const n of shown) {
     if (n - prev > 1) box.append(el('span', { textContent: '…' }));
-    box.append(el('button', { className: 'm-btn' + (n === D.page ? ' cur' : ''), textContent: String(n), onclick: () => go(n) }));
+    box.append(el('button', { className: 'm-btn' + (n === page ? ' cur' : ''), textContent: String(n), onclick: nav(n) }));
     prev = n;
   }
-  box.append(el('button', { className: 'm-btn', textContent: '›', disabled: D.page === last, onclick: () => go(D.page + 1) }));
+  box.append(
+    el('button', { className: 'm-btn', textContent: '›', title: 'Next page', disabled: page === last, onclick: nav(page + 1) }),
+    el('button', { className: 'm-btn', textContent: '»', title: 'Last page', disabled: page === last, onclick: nav(last) }));
+}
+
+function renderPager() {
+  renderPagerInto($('#dPager'), D.page, D.total, (n) => { D.page = n; discoverSearch(false); $('#dResults').scrollTop = 0; });
 }
 
 async function discoverSearch(more) {
   const token = ++D.token;
-  const modern = layout() === 'modern';
-  if (!modern && !more) D.offset = 0;
-  const offset = modern ? (D.page - 1) * PAGE : D.offset;
+  const offset = (D.page - 1) * PAGE;
   if (!more) $('#dResults').replaceChildren(el('p', { className: 'note', textContent: 'Searching…' }));
   let res;
   try {
@@ -1887,14 +1911,12 @@ async function discoverSearch(more) {
   if (token !== D.token) return;
   const hits = res.hits;
   D.total = res.total_hits;
-  D.offset += hits.length;
   const box = $('#dResults');
   if (!more) box.replaceChildren();
   if (!hits.length && !more) box.append(el('p', { className: 'note', textContent: 'Nothing found.' }));
   const onInstall = D.type === 'modpack' ? installModpackFrom : (h) => openInstallDialog(h, D.type);
   for (const h of hits) box.append(hitRow(h, D.type, onInstall));
-  $('#dMore').style.display = !modern && hits.length >= PAGE ? 'inline-block' : 'none';
-  if (modern) renderPager(); else $('#dPager').replaceChildren();
+  renderPager();
 }
 
 // Which instance gets the project?

@@ -266,7 +266,7 @@
   .imp-card strong { color:var(--text); font-size:calc(14px * var(--fz)); }
   .imp-card:hover:not(:disabled) { border-color:var(--accent); background:var(--card-s); }
   .imp-h { margin:12px 0 6px; font-size:calc(13px * var(--fz)); color:var(--accent2); }
-  .pager { display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin-top:14px; }
+  .pager { flex-shrink:0; display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin-top:14px; }
   .pager button { min-width:34px; padding:6px 10px; }
   .pager button.cur { background:var(--accent); color:var(--on-accent); }
   .pager span { align-self:center; color:var(--dim); }
