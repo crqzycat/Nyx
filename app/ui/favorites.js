@@ -55,7 +55,7 @@ function favStar(project, kind) {
 
 // ---------- settings tab ----------
 const FAV_MODES = [['ask', 'Ask me'], ['always', 'Add automatically'], ['never', 'Do nothing']];
-const FAV = { kind: 'mod', token: 0, timer: null, page: 1 };
+const FAV = { kind: 'mod', timer: null, feed: null };
 
 function buildFavorites(box) {
   const list = el('div', { className: 'fav-lists' });
@@ -70,28 +70,17 @@ function buildFavorites(box) {
         list.append(el('div', { className: 'item' }, icon(f.icon),
           el('div', { className: 'grow' }, el('div', { className: 't', textContent: f.title })),
           el('button', { className: 'm-btn', textContent: 'View', onclick: () => invoke('open_url', { url: `https://modrinth.com/${kind}/${f.slug || f.projectId}` }).catch((e) => setStatus(String(e), true)) }),
-          el('button', { className: 'm-icon-btn del', textContent: '✕', title: 'Remove from favorites', onclick: () => { S.data.favorites.items = favList().filter((x) => x.projectId !== f.projectId); saveSettingsSoon(); renderList(); runSearch(); } })));
+          el('button', { className: 'm-icon-btn del', textContent: '✕', title: 'Remove from favorites', onclick: () => { S.data.favorites.items = favList().filter((x) => x.projectId !== f.projectId); saveSettingsSoon(); renderList(); repaint(); } })));
       }
     }
   };
 
   const results = el('div', { className: 'fav-results' });
-  const runSearch = async () => {
-    const token = ++FAV.token;
-    results.replaceChildren(el('div', { className: 'note', textContent: 'Searching…' }));
-    let hits = [];
-    let total = 0;
-    try {
-      const res = await invoke('discover_search', { projectType: FAV.kind, query: input.value.trim(), mcVersion: null, loader: null, sort: null, offset: (FAV.page - 1) * PAGE });
-      hits = res.hits;
-      total = res.total_hits;
-    } catch (e) {
-      if (token === FAV.token) results.replaceChildren(el('div', { className: 'note', textContent: String(e) }));
-      return;
-    }
-    if (token !== FAV.token) return;
-    renderPagerInto(pager, FAV.page, total, (n) => { FAV.page = n; runSearch(); results.scrollIntoView?.({ block: 'nearest' }); });
-    results.replaceChildren(...(hits.length ? hits.map((h) => {
+  const pager = el('div', { className: 'pager' });
+  const draw = (f) => {
+    if (f.error && !f.hits.length) { results.replaceChildren(noteEl(f.error)); pager.replaceChildren(); return; }
+    if (!f.hits.length) { results.replaceChildren(noteEl('Nothing found.')); pager.replaceChildren(); return; }
+    results.replaceChildren(...f.hits.map((h) => {
       const row = el('div', { className: 'item' }, icon(h.icon_url),
         el('div', { className: 'grow' }, el('div', { className: 't', textContent: h.title }),
           el('div', { className: 'd', textContent: t('by {0} · {1} downloads', [h.author, fmtCount(h.downloads)]) })));
@@ -101,12 +90,20 @@ function buildFavorites(box) {
       paint();
       row.append(add);
       return row;
-    }) : [el('div', { className: 'note', textContent: 'Nothing found.' })]));
+    }));
+    f.finish(results, pager);
   };
-  const pager = el('div', { className: 'pager' });
-  const kindSel = el('select', { onchange: (e) => { FAV.kind = e.target.value; FAV.page = 1; runSearch(); } }, ...FAV_KINDS.map(([v, l]) => el('option', { value: v, textContent: l })));
+  FAV.feed && FAV.feed.io && FAV.feed.io.disconnect();
+  const feed = createFeed({
+    fetchPage: (page) => invoke('discover_search', { projectType: FAV.kind, query: input.value.trim(), mcVersion: null, loader: null, sort: null, offset: (page - 1) * PAGE }),
+    render: draw,
+  });
+  FAV.feed = feed;
+  const runSearch = () => { results.replaceChildren(noteEl('Searching…')); return feed.reset(); };
+  const repaint = () => { if (feed.loaded) draw(feed); };
+  const kindSel = el('select', { onchange: (e) => { FAV.kind = e.target.value; runSearch(); } }, ...FAV_KINDS.map(([v, l]) => el('option', { value: v, textContent: l })));
   kindSel.value = FAV.kind;
-  const input = el('input', { type: 'search', placeholder: 'Search Modrinth…', oninput: () => { clearTimeout(FAV.timer); FAV.timer = setTimeout(() => { FAV.page = 1; runSearch(); }, 350); } });
+  const input = el('input', { type: 'search', placeholder: 'Search Modrinth…', oninput: () => { clearTimeout(FAV.timer); FAV.timer = setTimeout(runSearch, 350); } });
 
   box.replaceChildren(
     panel('When you create an instance',

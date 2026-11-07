@@ -123,6 +123,7 @@ pub fn defaults() -> Value {
             "confirmDialogs": { "delete": true, "update": true }
         },
         "favorites": { "items": [], "onCreate": "ask" },
+        "search": { "mode": "infinite" },
         "skins": { "sort": "added", "collapsed": { "your": false, "defaults": false, "capes": false, "customCapes": false } },
         "language": "en",
         "shortcuts": {

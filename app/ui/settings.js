@@ -26,6 +26,7 @@ const DEFAULT_SETTINGS = {
     confirmDialogs: { delete: true, update: true },
   },
   favorites: { items: [], onCreate: 'ask' },
+  search: { mode: 'infinite' },
   skins: { sort: 'added', collapsed: { your: false, defaults: false, capes: false, customCapes: false } },
   language: 'en',
   shortcuts: { quickSearch: 'Ctrl+K', goHome: '', goLibrary: '', goDiscover: '', goSettings: '', newInstance: '', checkUpdates: '' },

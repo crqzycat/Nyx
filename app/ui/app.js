@@ -25,7 +25,7 @@ function showTab(name) {
   currentTab = name;
   if (name !== 'mdetail') stopLogs();
   if (name === 'home') loadHome();
-  if (name === 'discover') initDiscover();
+  if (name === 'discover') { initDiscover(); if (D.refresh) { D.refresh = false; discoverSearch(); } }
   if (name === 'stats') loadStats();
   if (name === 'skins') loadSkins();
   if (name === 'settings') onSettingsShown();
@@ -424,7 +424,6 @@ const KINDS = { mod: 'mods', resourcepack: 'resource packs', shader: 'shaders', 
 let current = null;
 let kind = 'mod';
 let world = null;
-let hits = [];
 let installedMods = [];
 let installedIds = new Set();
 let updates = {}; // file name -> update info from Modrinth
@@ -466,7 +465,7 @@ async function openDetail(id) {
 }
 
 async function loadKind() {
-  hits = [];
+  contentFeed.hits = []; contentFeed.loaded = false;
   installedMods = [];
   installedIds = new Set();
   updates = {};
@@ -635,21 +634,14 @@ async function openVersions(m) {
 }
 $('#versionClose').onclick = () => $('#versionDialog').close();
 
-let contentPage = 1, contentTotal = 0;
+const contentFeed = createFeed({
+  fetchPage: (page) => invoke('search_mods_page', { id: current.id, kind, query: $('#modSearch').value.trim(), offset: (page - 1) * PAGE }),
+  render: () => renderResults(),
+});
 
-async function searchContent(keepPage = false) {
-  if (!keepPage) contentPage = 1;
-  const s = snap();
-  let list = [];
-  try {
-    const res = await invoke('search_mods_page', { id: current.id, kind, query: $('#modSearch').value.trim(), offset: (contentPage - 1) * PAGE });
-    list = res.hits;
-    contentTotal = res.total_hits;
-  } catch (e) { setStatus(String(e), true); contentTotal = 0; }
-  if (stale(s)) return;
-  hits = list;
-  renderResults();
-  renderPagerInto($('#modPager'), contentPage, contentTotal, (n) => { contentPage = n; searchContent(true); $('#results').scrollTop = 0; });
+function searchContent() {
+  $('#results').scrollTop = 0;
+  return contentFeed.reset();
 }
 
 // Installs run one after another. Keys look like "<instance>:<kind>:<world>:<project>".
@@ -661,9 +653,12 @@ let installing = false;
 const hitKey = (h) => `${current.id}:${kind}:${kind === 'datapack' ? world : ''}:${h.project_id}`;
 
 function renderResults() {
+  const f = contentFeed;
   const box = $('#results');
+  if (f.error && !f.hits.length) { box.replaceChildren(noteEl(f.error)); $('#modPager').replaceChildren(); return; }
   box.replaceChildren();
-  for (const h of hits) {
+  if (f.loaded && !f.hits.length) box.append(noteEl('Nothing found.'));
+  for (const h of f.hits) {
     const key = hitKey(h);
     let label = 'Install';
     if (installedIds.has(h.project_id)) label = 'Installed';
@@ -679,6 +674,7 @@ function renderResults() {
       ...(favKindOk(ctx().kind) ? [favStar(h, ctx().kind)] : []),
       btn));
   }
+  f.finish(box, $('#modPager'));
 }
 
 function installMod(hit) {
@@ -843,25 +839,23 @@ async function showLaunchers() {
 $('#impLauncher').onclick = showLaunchers;
 
 let packTimer = null;
-let packPage = 1;
+const packFeed = createFeed({
+  fetchPage: (page) => invoke('search_modpacks_page', { query: $('#packSearch').value.trim(), offset: (page - 1) * PAGE }),
+  render: renderPacks,
+});
 
-async function searchPacks(keepPage = false) {
-  if (!keepPage) packPage = 1;
+function searchPacks() {
+  $('#packResults').replaceChildren(noteEl('Searching…'));
+  $('#packResults').scrollTop = 0;
+  return packFeed.reset();
+}
+
+function renderPacks(f) {
   const box = $('#packResults');
-  let list = [];
-  let total = 0;
-  try {
-    const res = await invoke('search_modpacks_page', { query: $('#packSearch').value.trim(), offset: (packPage - 1) * PAGE });
-    list = res.hits;
-    total = res.total_hits;
-  } catch (e) {
-    box.replaceChildren(el('p', { className: 'note', textContent: String(e) }));
-    $('#packPager').replaceChildren();
-    return;
-  }
-  renderPagerInto($('#packPager'), packPage, total, (n) => { packPage = n; searchPacks(true); box.scrollTop = 0; });
-  if (!list.length) { box.replaceChildren(el('p', { className: 'note', textContent: 'No modpacks found.' })); return; }
-  box.replaceChildren(...list.map((h) => el('div', { className: 'item' },
+  if (f.error && !f.hits.length) { box.replaceChildren(noteEl(f.error)); $('#packPager').replaceChildren(); return; }
+  box.replaceChildren();
+  if (!f.hits.length) { box.append(noteEl('No modpacks found.')); $('#packPager').replaceChildren(); return; }
+  box.append(...f.hits.map((h) => el('div', { className: 'item' },
     icon(h.icon_url),
     el('div', { className: 'grow' },
       el('div', { className: 't', textContent: h.title }),
@@ -873,6 +867,7 @@ async function searchPacks(keepPage = false) {
         runImport(t('Downloading {0}…', [h.title]), () => invoke('install_modpack', { projectId: h.project_id }));
       },
     }))));
+  f.finish(box, $('#packPager'));
 }
 $('#browsePacks').onclick = () => {
   if (layout() === 'modern') { showTab('discover'); setDiscoverType('modpack'); return; }
@@ -1298,7 +1293,11 @@ async function mOpenVersions(m) {
 }
 
 // --- add content (browse Modrinth for this instance)
-const B = { kind: 'mod', world: null, hits: [], installed: new Set(), timer: null, token: 0, page: 1, total: 0 };
+const B = { kind: 'mod', world: null, installed: new Set(), timer: null, token: 0 };
+const addFeed = createFeed({
+  fetchPage: (page) => invoke('search_mods_page', { id: M.inst.id, kind: B.kind, query: $('#addSearch').value.trim(), offset: (page - 1) * PAGE }),
+  render: () => renderBResults(),
+});
 const BQ = { queue: [], keys: new Set(), running: null, busy: false };
 const bKey = (h) => `${M.inst.id}:${B.kind}:${B.kind === 'datapack' ? B.world : ''}:${h.project_id}`;
 const bCtx = () => ({ id: M.inst.id, kind: B.kind, world: B.kind === 'datapack' ? B.world : null });
@@ -1313,11 +1312,10 @@ $('#mAdd').onclick = openAdd;
 $('#addClose').onclick = () => $('#addDialog').close();
 
 async function setBKind(k) {
-  B.page = 1;
   B.kind = k;
   document.querySelectorAll('#addChips .m-chip').forEach((c) => c.classList.toggle('active', c.dataset.k === k));
   $('#addWorld').style.display = k === 'datapack' ? 'inline-block' : 'none';
-  B.hits = [];
+  addFeed.hits = []; addFeed.loaded = false; addFeed.error = null; addFeed.token++;
   B.installed = new Set();
   renderBResults();
   const token = ++B.token;
@@ -1347,24 +1345,14 @@ async function loadBInstalled(token) {
   B.installed = new Set(list.map((m) => m.project_id).filter(Boolean));
 }
 
-async function bSearch(token = B.token) {
-  let hits = [];
-  try {
-    const res = await invoke('search_mods_page', { id: M.inst.id, kind: B.kind, query: $('#addSearch').value.trim(), offset: (B.page - 1) * PAGE });
-    hits = res.hits;
-    B.total = res.total_hits;
-  } catch (e) {
-    $('#addResults').replaceChildren(el('p', { className: 'note', textContent: String(e) }));
-    $('#addPager').replaceChildren();
-    return;
-  }
-  if (token !== B.token) return;
-  B.hits = hits;
-  renderBResults();
+function bSearch() {
+  $('#addResults').replaceChildren(noteEl('Searching…'));
+  $('#addResults').scrollTop = 0;
+  return addFeed.reset();
 }
 $('#addSearch').oninput = () => {
   clearTimeout(B.timer);
-  B.timer = setTimeout(() => { B.page = 1; bSearch(); }, 350);
+  B.timer = setTimeout(() => bSearch(), 350);
 };
 
 function fmtCount(n) {
@@ -1374,11 +1362,13 @@ function fmtCount(n) {
 }
 
 function renderBResults() {
-  renderPagerInto($('#addPager'), B.page, B.total, (n) => { B.page = n; bSearch(); $('#addResults').scrollTop = 0; });
+  const f = addFeed;
   const box = $('#addResults');
-  if (!B.hits.length) { if (box.children.length && !box.querySelector('.item')) return; box.replaceChildren(); }
-  else box.replaceChildren();
-  for (const h of B.hits) {
+  if (f.error && !f.hits.length) { box.replaceChildren(noteEl(f.error)); $('#addPager').replaceChildren(); return; }
+  if (!f.hits.length && !f.loaded && box.querySelector('.note')) return; // keep "Searching…" / hints
+  box.replaceChildren();
+  if (f.loaded && !f.hits.length) box.append(noteEl('Nothing found.'));
+  for (const h of f.hits) {
     const key = bKey(h);
     let label = 'Install';
     if (B.installed.has(h.project_id)) label = 'Installed';
@@ -1395,6 +1385,7 @@ function renderBResults() {
       ...(favKindOk(B.kind) ? [favStar(h, B.kind)] : []),
       btn));
   }
+  f.finish(box, $('#addPager'));
 }
 
 function bInstall(h) {
@@ -1886,37 +1877,32 @@ function renderPagerInto(box, page, total, go) {
     el('button', { className: 'm-btn', textContent: '»', title: 'Last page', disabled: page === last, onclick: nav(last) }));
 }
 
-function renderPager() {
-  renderPagerInto($('#dPager'), D.page, D.total, (n) => { D.page = n; discoverSearch(false); $('#dResults').scrollTop = 0; });
+const discoverFeed = createFeed({
+  fetchPage: (page) => invoke('discover_search', {
+    projectType: D.type,
+    query: $('#dSearch').value.trim(),
+    mcVersion: $('#dVersion').value || null,
+    loader: $('#dLoader').value || null,
+    sort: $('#dSort').value || null,
+    offset: (page - 1) * PAGE,
+  }),
+  render: renderDiscover,
+});
+
+function discoverSearch() {
+  $('#dResults').replaceChildren(noteEl('Searching…'));
+  $('#dResults').scrollTop = 0;
+  return discoverFeed.reset();
 }
 
-async function discoverSearch(more) {
-  const token = ++D.token;
-  const offset = (D.page - 1) * PAGE;
-  if (!more) $('#dResults').replaceChildren(el('p', { className: 'note', textContent: 'Searching…' }));
-  let res;
-  try {
-    res = await invoke('discover_search', {
-      projectType: D.type,
-      query: $('#dSearch').value.trim(),
-      mcVersion: $('#dVersion').value || null,
-      loader: $('#dLoader').value || null,
-      sort: $('#dSort').value || null,
-      offset,
-    });
-  } catch (e) {
-    if (token === D.token) $('#dResults').replaceChildren(el('p', { className: 'note', textContent: String(e) }));
-    return;
-  }
-  if (token !== D.token) return;
-  const hits = res.hits;
-  D.total = res.total_hits;
+function renderDiscover(f) {
   const box = $('#dResults');
-  if (!more) box.replaceChildren();
-  if (!hits.length && !more) box.append(el('p', { className: 'note', textContent: 'Nothing found.' }));
+  if (f.error && !f.hits.length) { box.replaceChildren(noteEl(f.error)); $('#dPager').replaceChildren(); return; }
+  box.replaceChildren();
+  if (!f.hits.length) { box.append(noteEl('Nothing found.')); $('#dPager').replaceChildren(); return; }
   const onInstall = D.type === 'modpack' ? installModpackFrom : (h) => openInstallDialog(h, D.type);
-  for (const h of hits) box.append(hitRow(h, D.type, onInstall));
-  renderPager();
+  for (const h of f.hits) box.append(hitRow(h, D.type, onInstall));
+  f.finish(box, $('#dPager'));
 }
 
 // Which instance gets the project?
