@@ -25,7 +25,7 @@ const DEFAULT_SETTINGS = {
     updates: { checkOnStart: false, intervalHours: 0, autoUpdateMods: false, lastCheck: 0 },
     confirmDialogs: { delete: true, update: true },
   },
-  inGame: { menuTheme: false, colors: { bg: '#0d0b14', accent: '#8b5cf6' } },
+  inGame: { menuTheme: true, colors: { bg: '#0d0b14', accent: '#8b5cf6' } },
   favorites: { items: [], onCreate: 'ask' },
   search: { mode: 'infinite' },
   skins: { sort: 'added', collapsed: { your: false, defaults: false, capes: false, customCapes: false } },

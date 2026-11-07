@@ -122,7 +122,7 @@ pub fn defaults() -> Value {
             },
             "confirmDialogs": { "delete": true, "update": true }
         },
-        "inGame": { "menuTheme": false, "colors": { "bg": "#0d0b14", "accent": "#8b5cf6" } },
+        "inGame": { "menuTheme": true, "colors": { "bg": "#0d0b14", "accent": "#8b5cf6" } },
         "favorites": { "items": [], "onCreate": "ask" },
         "search": { "mode": "infinite" },
         "skins": { "sort": "added", "collapsed": { "your": false, "defaults": false, "capes": false, "customCapes": false } },
@@ -1029,7 +1029,7 @@ pub fn menu_theme_enabled(settings: &Value, id: &str) -> bool {
     match settings["instances"][id]["menuTheme"].as_str() {
         Some("on") => true,
         Some("off") => false,
-        _ => settings["inGame"]["menuTheme"].as_bool().unwrap_or(false),
+        _ => settings["inGame"]["menuTheme"].as_bool().unwrap_or(true),
     }
 }
 
@@ -1318,6 +1318,77 @@ pub fn set_menu_pack_enabled(options: &str, on: bool) -> String {
     let mut out = lines.join("\n");
     out.push('\n');
     out
+}
+
+/// The menu mod, embedded at build time (empty when `resources/nyxmenu.jar` was missing).
+static NYX_MENU_JAR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/nyxmenu.jar"));
+/// Minecraft version the mod is built for (the mod refuses to load on any other).
+pub const NYX_MENU_MC: &str = "26.3";
+
+fn hex(c: Rgb) -> String {
+    format!("#{:02x}{:02x}{:02x}", c.0, c.1, c.2)
+}
+
+fn has_fabric_api(game_dir: &Path) -> bool {
+    std::fs::read_dir(game_dir.join("mods"))
+        .map(|rd| {
+            rd.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                n.starts_with("fabric-api") && n.ends_with(".jar")
+            })
+        })
+        .unwrap_or(false)
+}
+
+/// Hidden menu mod: the jar lives in the launcher's own folder and is handed to Fabric Loader with
+/// `-Dfabric.addMods`, so it never shows up in the instance's mods folder or in the mod list.
+/// Returns the new value for JAVA_TOOL_OPTIONS, or None when the mod must not be used
+/// (switch off, not Fabric, other Minecraft version, no Fabric API, jar not embedded).
+pub fn menu_mod_options(
+    paths: &Paths,
+    settings: &Value,
+    instance_id: &str,
+    mc_version: &str,
+    is_fabric: bool,
+    game_dir: &Path,
+    existing: Option<&str>,
+) -> Result<Option<String>, String> {
+    let version_ok = mc_version == NYX_MENU_MC
+        || mc_version.strip_prefix(NYX_MENU_MC).map(|r| r.starts_with('.')).unwrap_or(false);
+    if NYX_MENU_JAR.is_empty()
+        || !is_fabric
+        || !version_ok
+        || !menu_theme_enabled(settings, instance_id)
+        || !has_fabric_api(game_dir)
+    {
+        return Ok(None);
+    }
+    let dir = paths.root.join("internal");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let jar = dir.join("nyxmenu.jar");
+    if std::fs::read(&jar).map(|b| b != NYX_MENU_JAR).unwrap_or(true) {
+        write_atomic(&jar, NYX_MENU_JAR)?;
+    }
+    // forward slashes work on Windows too and need no escaping in JAVA_TOOL_OPTIONS
+    let path = jar.to_string_lossy().replace('\\', "/");
+    let quoted = if path.contains(' ') { format!("\"{path}\"") } else { path };
+    let c = menu_colors(settings);
+    let mut opts = format!("-Dfabric.addMods={quoted} -Dnyx.bg={} -Dnyx.accent={}", hex(c.bg), hex(c.accent));
+    if let Some(old) = existing.map(str::trim).filter(|o| !o.is_empty()) {
+        opts = format!("{old} {opts}");
+    }
+    Ok(Some(opts))
+}
+
+/// Removes the resource pack from options.txt (used when the menu mod does the job instead).
+pub fn drop_menu_pack(game_dir: &Path) -> Result<(), String> {
+    let options = game_dir.join("options.txt");
+    let old = std::fs::read_to_string(&options).unwrap_or_default();
+    let new = set_menu_pack_enabled(&old, false);
+    if new != old {
+        write_atomic(&options, new.as_bytes())?;
+    }
+    Ok(())
 }
 
 /// Called before the game starts: builds the pack when needed and switches it on or off for this instance.
@@ -1750,6 +1821,8 @@ mod tests {
     #[test]
     fn menu_theme_switch_per_instance() {
         let mut s = defaults();
+        assert!(menu_theme_enabled(&s, "a")); // on by default
+        s["inGame"]["menuTheme"] = json!(false);
         assert!(!menu_theme_enabled(&s, "a"));
         s["inGame"]["menuTheme"] = json!(true);
         assert!(menu_theme_enabled(&s, "a"));
