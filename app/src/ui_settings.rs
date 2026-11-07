@@ -122,6 +122,7 @@ pub fn defaults() -> Value {
             },
             "confirmDialogs": { "delete": true, "update": true }
         },
+        "inGame": { "menuTheme": false, "colors": { "bg": "#0d0b14", "accent": "#8b5cf6" } },
         "favorites": { "items": [], "onCreate": "ask" },
         "search": { "mode": "infinite" },
         "skins": { "sort": "added", "collapsed": { "your": false, "defaults": false, "capes": false, "customCapes": false } },
@@ -980,6 +981,337 @@ pub fn valid_cape_id(id: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------------------------
+// in-game menu theme: a resource pack made from the launcher colours (night sky, logo, buttons)
+// ---------------------------------------------------------------------------------------------
+
+pub const MENU_PACK_NAME: &str = "NyxMenu";
+/// Bump when the generated pictures change, so existing packs are rebuilt.
+const MENU_PACK_VERSION: u32 = 1;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rgb(pub u8, pub u8, pub u8);
+
+pub fn parse_hex(s: &str) -> Option<Rgb> {
+    let h = s.strip_prefix('#')?;
+    let h: String = if h.len() == 3 { h.chars().flat_map(|c| [c, c]).collect() } else { h.to_string() };
+    if h.len() != 6 || !h.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let v = u32::from_str_radix(&h, 16).ok()?;
+    Some(Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8))
+}
+
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t.clamp(0.0, 1.0)).round() as u8;
+    Rgb(m(a.0, b.0), m(a.1, b.1), m(a.2, b.2))
+}
+
+fn luminance(c: Rgb) -> f32 {
+    (0.299 * c.0 as f32 + 0.587 * c.1 as f32 + 0.114 * c.2 as f32) / 255.0
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MenuColors {
+    pub bg: Rgb,
+    pub accent: Rgb,
+}
+
+/// The menu is always a night scene, so a light launcher background falls back to the dark default.
+pub fn menu_colors(settings: &Value) -> MenuColors {
+    let c = &settings["inGame"]["colors"];
+    let bg = c["bg"].as_str().and_then(parse_hex).filter(|b| luminance(*b) < 0.35).unwrap_or(Rgb(13, 11, 20));
+    let accent = c["accent"].as_str().and_then(parse_hex).unwrap_or(Rgb(139, 92, 246));
+    MenuColors { bg, accent }
+}
+
+/// Per instance: "on" / "off", anything else follows the global switch.
+pub fn menu_theme_enabled(settings: &Value, id: &str) -> bool {
+    match settings["instances"][id]["menuTheme"].as_str() {
+        Some("on") => true,
+        Some("off") => false,
+        _ => settings["inGame"]["menuTheme"].as_bool().unwrap_or(false),
+    }
+}
+
+struct Canvas {
+    w: usize,
+    h: usize,
+    px: Vec<[u8; 4]>,
+}
+
+impl Canvas {
+    fn new(w: usize, h: usize, fill: [u8; 4]) -> Self {
+        Canvas { w, h, px: vec![fill; w * h] }
+    }
+    fn set(&mut self, x: i64, y: i64, c: Rgb) {
+        if x >= 0 && y >= 0 && (x as usize) < self.w && (y as usize) < self.h {
+            self.px[y as usize * self.w + x as usize] = [c.0, c.1, c.2, 255];
+        }
+    }
+    fn rgb(&self) -> Vec<u8> {
+        self.px.iter().flat_map(|p| [p[0], p[1], p[2]]).collect()
+    }
+    fn rgba(&self) -> Vec<u8> {
+        self.px.iter().flat_map(|p| *p).collect()
+    }
+}
+
+fn write_png(path: &Path, w: usize, h: usize, rgba: bool, data: &[u8]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w as u32, h as u32);
+    enc.set_color(if rgba { png::ColorType::Rgba } else { png::ColorType::Rgb });
+    enc.set_depth(png::BitDepth::Eight);
+    let mut writer = enc.write_header().map_err(|e| e.to_string())?;
+    writer.write_image_data(data).map_err(|e| e.to_string())
+}
+
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self) -> u32 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) as u32
+    }
+}
+
+/// Mountain line, seamless over the four side faces (2048 pixels all around).
+fn horizon(x: f32) -> f32 {
+    let t = x / 2048.0 * std::f32::consts::TAU;
+    0.13 + 0.045 * (3.0 * t).sin() + 0.03 * (7.0 * t + 1.3).sin() + 0.018 * (17.0 * t + 0.4).sin()
+}
+
+/// One face of the panorama (0..=3 sides, 4 top, 5 bottom). Faces 0..=3 are cut from one 2048 px wide picture.
+fn panorama_face(face: usize, c: MenuColors) -> Canvas {
+    const N: usize = 512;
+    let top = mix(c.bg, Rgb(0, 0, 0), 0.45);
+    let low = mix(c.bg, c.accent, 0.38);
+    let ground = mix(c.bg, Rgb(0, 0, 0), 0.6);
+    let mut cv = Canvas::new(N, N, [0, 0, 0, 255]);
+    let mut rng = Lcg(0x5eed + face as u64 * 977);
+    for y in 0..N {
+        let t = y as f32 / (N - 1) as f32;
+        let sky = match face {
+            4 => top,
+            5 => ground,
+            _ => mix(mix(top, low, t.powf(1.6)), c.accent, (-((t - 0.78) / 0.12).powi(2)).exp() * 0.28),
+        };
+        for x in 0..N {
+            let mut col = sky;
+            if face < 4 {
+                let h = horizon((face * N + x) as f32);
+                if t > 1.0 - h {
+                    col = mix(ground, c.accent, 0.05 + 0.1 * (t - (1.0 - h)));
+                }
+            }
+            cv.set(x as i64, y as i64, col);
+        }
+    }
+    // stars: kept away from the edges, so the faces join without a seam
+    let stars = if face == 5 { 0 } else { 90 };
+    for _ in 0..stars {
+        let x = 4 + rng.next() as usize % (N - 8);
+        let y = 4 + rng.next() as usize % (if face < 4 { N * 62 / 100 } else { N - 8 });
+        let b = 120 + rng.next() % 136;
+        let tint = if rng.next() % 6 == 0 { c.accent } else { Rgb(255, 255, 255) };
+        let star = mix(Rgb(0, 0, 0), tint, b as f32 / 255.0);
+        let size = if rng.next() % 12 == 0 { 2 } else { 1 };
+        for dy in 0..size {
+            for dx in 0..size {
+                let base = cv.px[(y + dy) * N + x + dx];
+                let cur = Rgb(base[0], base[1], base[2]);
+                let m = Rgb(cur.0.max(star.0), cur.1.max(star.1), cur.2.max(star.2));
+                cv.set((x + dx) as i64, (y + dy) as i64, m);
+            }
+        }
+    }
+    cv
+}
+
+fn dist_segment(p: (f32, f32), a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 == 0.0 { 0.0 } else { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0) };
+    let (cx, cy) = (a.0 + t * dx, a.1 + t * dy);
+    ((p.0 - cx).powi(2) + (p.1 - cy).powi(2)).sqrt()
+}
+
+/// "NYX" built from thick lines, 256x64 like the game's logo texture (the logo itself uses the top 44 rows).
+fn logo(c: MenuColors) -> Canvas {
+    let (lw, lh, th) = (54.0_f32, 34.0_f32, 10.0_f32);
+    let gap = 14.0;
+    let ox = (256.0 - (3.0 * lw + 2.0 * gap)) / 2.0;
+    let oy = 4.0;
+    let letters: [Vec<((f32, f32), (f32, f32))>; 3] = [
+        vec![((th / 2.0, 0.0), (th / 2.0, lh)), ((lw - th / 2.0, 0.0), (lw - th / 2.0, lh)), ((th / 2.0, 0.0), (lw - th / 2.0, lh))],
+        vec![((th / 2.0, 0.0), (lw / 2.0, lh * 0.5)), ((lw - th / 2.0, 0.0), (lw / 2.0, lh * 0.5)), ((lw / 2.0, lh * 0.5), (lw / 2.0, lh))],
+        vec![((th / 2.0, 0.0), (lw - th / 2.0, lh)), ((lw - th / 2.0, 0.0), (th / 2.0, lh))],
+    ];
+    let mut mask = vec![false; 256 * 64];
+    for y in 0..64usize {
+        for x in 0..256usize {
+            let p = (x as f32 + 0.5, y as f32 + 0.5);
+            for (k, segs) in letters.iter().enumerate() {
+                let lx = ox + k as f32 * (lw + gap);
+                let local = (p.0 - lx, p.1 - oy);
+                if segs.iter().any(|(a, b)| dist_segment(local, *a, *b) <= th / 2.0) {
+                    mask[y * 256 + x] = true;
+                }
+            }
+        }
+    }
+    let at = |x: i64, y: i64| x >= 0 && y >= 0 && x < 256 && y < 64 && mask[y as usize * 256 + x as usize];
+    let mut cv = Canvas::new(256, 64, [0, 0, 0, 0]);
+    let shadow = mix(c.bg, Rgb(0, 0, 0), 0.7);
+    for y in 0..64i64 {
+        for x in 0..256i64 {
+            if at(x - 3, y - 3) && !at(x, y) {
+                cv.set(x, y, shadow);
+            }
+        }
+    }
+    for y in 0..64i64 {
+        for x in 0..256i64 {
+            if at(x, y) {
+                let col = if !at(x, y - 1) { mix(c.accent, Rgb(255, 255, 255), 0.4) } else if !at(x, y + 1) { mix(c.accent, Rgb(0, 0, 0), 0.35) } else { c.accent };
+                cv.set(x, y, col);
+            }
+        }
+    }
+    cv
+}
+
+/// A thin glowing line instead of the "Java Edition" text (128x16).
+fn edition(c: MenuColors) -> Canvas {
+    let mut cv = Canvas::new(128, 16, [0, 0, 0, 0]);
+    for x in 12..116i64 {
+        let fade = 1.0 - ((x as f32 - 64.0).abs() / 52.0).powi(2);
+        let col = mix(c.bg, mix(c.accent, Rgb(255, 255, 255), 0.5), fade);
+        cv.set(x, 7, col);
+        cv.set(x, 8, mix(c.bg, c.accent, fade * 0.6));
+    }
+    cv
+}
+
+/// Button sprite (200x20, nine-slice with a 3 px border). `state`: 0 normal, 1 hovered, 2 disabled.
+fn button(state: u8, c: MenuColors) -> Canvas {
+    let base = mix(Rgb(16, 14, 24), c.accent, 0.2);
+    let (fill, edge) = match state {
+        1 => (mix(Rgb(16, 14, 24), c.accent, 0.55), mix(c.accent, Rgb(255, 255, 255), 0.35)),
+        2 => (mix(Rgb(16, 14, 24), c.accent, 0.06), mix(Rgb(16, 14, 24), c.accent, 0.18)),
+        _ => (base, mix(Rgb(16, 14, 24), c.accent, 0.6)),
+    };
+    let mut cv = Canvas::new(200, 20, [0, 0, 0, 0]);
+    for y in 0..20i64 {
+        for x in 0..200i64 {
+            if (x == 0 || x == 199) && (y == 0 || y == 19) {
+                continue; // rounded corners
+            }
+            let border = x == 0 || x == 199 || y == 0 || y == 19;
+            let col = if border { edge } else if y == 1 { mix(fill, Rgb(255, 255, 255), 0.08) } else if y == 18 { mix(fill, Rgb(0, 0, 0), 0.25) } else { fill };
+            cv.set(x, y, col);
+        }
+    }
+    cv
+}
+
+/// Writes the resource pack folder. Returns false when it was already up to date.
+pub fn write_menu_pack(dir: &Path, c: MenuColors) -> Result<bool, String> {
+    let stamp = format!("v{MENU_PACK_VERSION} {:?} {:?}", c.bg, c.accent);
+    let stamp_file = dir.join(".nyx-theme");
+    if std::fs::read_to_string(&stamp_file).map(|s| s == stamp).unwrap_or(false) && dir.join("pack.mcmeta").exists() {
+        return Ok(false);
+    }
+    let tex = dir.join("assets/minecraft/textures/gui");
+    let mcmeta = json!({ "pack": {
+        "pack_format": 34,
+        "supported_formats": { "min_inclusive": 15, "max_inclusive": 1000 },
+        "description": "Nyx menu theme (made by the launcher)"
+    } });
+    write_atomic(&dir.join("pack.mcmeta"), &serde_json::to_vec_pretty(&mcmeta).map_err(|e| e.to_string())?)?;
+    for face in 0..6 {
+        let cv = panorama_face(face, c);
+        write_png(&tex.join(format!("title/background/panorama_{face}.png")), 512, 512, false, &cv.rgb())?;
+    }
+    write_png(&tex.join("title/minecraft.png"), 256, 64, true, &logo(c).rgba())?;
+    write_png(&tex.join("title/edition.png"), 128, 16, true, &edition(c).rgba())?;
+    let nine = json!({ "gui": { "scaling": { "type": "nine_slice", "width": 200, "height": 20, "border": 3 } } });
+    for (name, state) in [("button", 0u8), ("button_highlighted", 1), ("button_disabled", 2)] {
+        write_png(&tex.join(format!("sprites/widget/{name}.png")), 200, 20, true, &button(state, c).rgba())?;
+        write_atomic(&tex.join(format!("sprites/widget/{name}.png.mcmeta")), nine.to_string().as_bytes())?;
+    }
+    // tiled background of the option screens and the lines above and below their lists
+    let mut tile = Canvas::new(16, 16, [0, 0, 0, 255]);
+    let mut rng = Lcg(7);
+    for y in 0..16 {
+        for x in 0..16 {
+            tile.set(x, y, mix(mix(c.bg, Rgb(0, 0, 0), 0.5), c.accent, 0.03 + (rng.next() % 100) as f32 / 4000.0));
+        }
+    }
+    write_png(&tex.join("menu_background.png"), 16, 16, false, &tile.rgb())?;
+    for name in ["header_separator", "footer_separator"] {
+        let mut sep = Canvas::new(32, 2, [0, 0, 0, 255]);
+        for x in 0..32 {
+            sep.set(x, 0, mix(c.bg, c.accent, 0.25));
+            sep.set(x, 1, c.accent);
+        }
+        write_png(&tex.join(format!("{name}.png")), 32, 2, false, &sep.rgb())?;
+    }
+    write_atomic(&stamp_file, stamp.as_bytes())?;
+    Ok(true)
+}
+
+/// Adds or removes the pack in the `resourcePacks` line of options.txt and keeps every other line.
+/// A user's own packs stay on top: the pack is inserted right after "vanilla".
+pub fn set_menu_pack_enabled(options: &str, on: bool) -> String {
+    let id = format!("file/{MENU_PACK_NAME}");
+    let mut lines: Vec<String> = options.lines().map(String::from).collect();
+    match lines.iter().position(|l| l.starts_with("resourcePacks:")) {
+        Some(i) => {
+            let Ok(mut list) = serde_json::from_str::<Vec<String>>(&lines[i]["resourcePacks:".len()..]) else {
+                return options.to_string(); // not understood: leave the file alone
+            };
+            let has = list.contains(&id);
+            if on && !has {
+                let at = if list.first().map(String::as_str) == Some("vanilla") { 1 } else { 0 };
+                list.insert(at, id);
+            } else if !on && has {
+                list.retain(|p| *p != id);
+            } else {
+                return options.to_string();
+            }
+            lines[i] = format!("resourcePacks:{}", serde_json::to_string(&list).unwrap_or_default());
+        }
+        None => {
+            if !on {
+                return options.to_string();
+            }
+            lines.push(format!("resourcePacks:[\"vanilla\",\"{id}\"]"));
+        }
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    out
+}
+
+/// Called before the game starts: builds the pack when needed and switches it on or off for this instance.
+pub fn apply_menu_theme(game_dir: &Path, settings: &Value, instance_id: &str) -> Result<(), String> {
+    let on = menu_theme_enabled(settings, instance_id);
+    let options = game_dir.join("options.txt");
+    let old = std::fs::read_to_string(&options).unwrap_or_default();
+    if on {
+        write_menu_pack(&game_dir.join("resourcepacks").join(MENU_PACK_NAME), menu_colors(settings))?;
+    }
+    let new = set_menu_pack_enabled(&old, on);
+    if new != old {
+        std::fs::create_dir_all(game_dir).map_err(|e| e.to_string())?;
+        write_atomic(&options, new.as_bytes())?;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
 // skin upload helpers
 // ---------------------------------------------------------------------------------------------
 
@@ -1330,6 +1662,116 @@ mod tests {
         assert_eq!(list[1]["alias"], "Cape");
         assert!(parse_owned_capes(&json!({})).is_empty());
         assert!(valid_cape_id("11111111-2222") && !valid_cape_id("a\"b") && !valid_cape_id(""));
+    }
+
+    fn png_size(p: &Path) -> (u32, u32) {
+        let b = std::fs::read(p).unwrap();
+        (u32::from_be_bytes([b[16], b[17], b[18], b[19]]), u32::from_be_bytes([b[20], b[21], b[22], b[23]]))
+    }
+
+    #[test]
+    fn menu_pack_is_generated_once() {
+        let p = tmp("menupack");
+        let dir = p.root.join("NyxMenu");
+        let c = menu_colors(&defaults());
+        assert!(write_menu_pack(&dir, c).unwrap());
+        let tex = dir.join("assets/minecraft/textures/gui");
+        for f in 0..6 {
+            assert_eq!(png_size(&tex.join(format!("title/background/panorama_{f}.png"))), (512, 512));
+        }
+        assert_eq!(png_size(&tex.join("title/minecraft.png")), (256, 64));
+        assert_eq!(png_size(&tex.join("title/edition.png")), (128, 16));
+        for n in ["button", "button_highlighted", "button_disabled"] {
+            assert_eq!(png_size(&tex.join(format!("sprites/widget/{n}.png"))), (200, 20));
+            assert!(tex.join(format!("sprites/widget/{n}.png.mcmeta")).exists());
+        }
+        assert_eq!(png_size(&tex.join("menu_background.png")), (16, 16));
+        let meta: Value = serde_json::from_slice(&std::fs::read(dir.join("pack.mcmeta")).unwrap()).unwrap();
+        assert!(meta["pack"]["pack_format"].is_number());
+        // nothing changed: nothing is rewritten; other colours: rebuilt
+        assert!(!write_menu_pack(&dir, c).unwrap());
+        let mut other = defaults();
+        other["inGame"]["colors"]["accent"] = json!("#22c55e");
+        assert!(write_menu_pack(&dir, menu_colors(&other)).unwrap());
+    }
+
+    #[test]
+    fn panorama_sides_join_without_a_seam() {
+        let c = menu_colors(&defaults());
+        let a = panorama_face(0, c);
+        let b = panorama_face(1, c);
+        // right edge of face 0 and left edge of face 1 are next to each other in the picture
+        for y in (0..512).step_by(7) {
+            let l = a.px[y * 512 + 511];
+            let r = b.px[y * 512];
+            for k in 0..3 {
+                assert!((l[k] as i32 - r[k] as i32).abs() <= 30, "seam at y={y}");
+            }
+        }
+        // the last face connects to the first one
+        let d = panorama_face(3, c);
+        for y in (0..512).step_by(11) {
+            let l = d.px[y * 512 + 511];
+            let r = a.px[y * 512];
+            for k in 0..3 {
+                assert!((l[k] as i32 - r[k] as i32).abs() <= 30, "wrap seam at y={y}");
+            }
+        }
+    }
+
+    #[test]
+    fn menu_theme_switch_per_instance() {
+        let mut s = defaults();
+        assert!(!menu_theme_enabled(&s, "a"));
+        s["inGame"]["menuTheme"] = json!(true);
+        assert!(menu_theme_enabled(&s, "a"));
+        s["instances"]["a"] = json!({ "menuTheme": "off" });
+        assert!(!menu_theme_enabled(&s, "a"));
+        s["inGame"]["menuTheme"] = json!(false);
+        s["instances"]["b"] = json!({ "menuTheme": "on" });
+        assert!(menu_theme_enabled(&s, "b"));
+        // a light launcher background must not make the night scene bright
+        s["inGame"]["colors"]["bg"] = json!("#ffffff");
+        assert_eq!(menu_colors(&s).bg, Rgb(13, 11, 20));
+        assert_eq!(parse_hex("#0af"), Some(Rgb(0, 170, 255)));
+        assert_eq!(parse_hex("red"), None);
+    }
+
+    #[test]
+    fn options_txt_resource_pack_line() {
+        let id = "file/NyxMenu";
+        // missing line / missing file
+        assert_eq!(set_menu_pack_enabled("", true), format!("resourcePacks:[\"vanilla\",\"{id}\"]\n"));
+        assert_eq!(set_menu_pack_enabled("", false), "");
+        // inserted behind vanilla, other packs and other lines stay
+        let out = set_menu_pack_enabled("fov:70.0\nresourcePacks:[\"vanilla\",\"file/Mine.zip\"]\nlang:de_de\n", true);
+        assert!(out.contains(&format!("resourcePacks:[\"vanilla\",\"{id}\",\"file/Mine.zip\"]")));
+        assert!(out.contains("fov:70.0") && out.contains("lang:de_de"));
+        // already there: untouched (the user may have moved it)
+        assert_eq!(set_menu_pack_enabled(&out, true), out);
+        // switching off removes only this pack
+        let off = set_menu_pack_enabled(&out, false);
+        assert!(off.contains("resourcePacks:[\"vanilla\",\"file/Mine.zip\"]") && !off.contains(id));
+        // a line we do not understand is not touched
+        assert_eq!(set_menu_pack_enabled("resourcePacks:oops\n", true), "resourcePacks:oops\n");
+    }
+
+    #[test]
+    fn apply_menu_theme_writes_pack_and_options() {
+        let p = tmp("applymenu");
+        let game = p.root.join("game");
+        let mut s = defaults();
+        s["inGame"]["menuTheme"] = json!(true);
+        apply_menu_theme(&game, &s, "a").unwrap();
+        assert!(game.join("resourcepacks/NyxMenu/pack.mcmeta").exists());
+        assert!(std::fs::read_to_string(game.join("options.txt")).unwrap().contains("file/NyxMenu"));
+        s["inGame"]["menuTheme"] = json!(false);
+        apply_menu_theme(&game, &s, "a").unwrap();
+        assert!(!std::fs::read_to_string(game.join("options.txt")).unwrap().contains("file/NyxMenu"));
+        // off and no options.txt yet: nothing is created
+        let other = p.root.join("other");
+        apply_menu_theme(&other, &s, "a").unwrap();
+        assert!(!other.exists());
     }
 
     #[test]

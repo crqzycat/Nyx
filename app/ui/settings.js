@@ -25,6 +25,7 @@ const DEFAULT_SETTINGS = {
     updates: { checkOnStart: false, intervalHours: 0, autoUpdateMods: false, lastCheck: 0 },
     confirmDialogs: { delete: true, update: true },
   },
+  inGame: { menuTheme: false, colors: { bg: '#0d0b14', accent: '#8b5cf6' } },
   favorites: { items: [], onCreate: 'ask' },
   search: { mode: 'infinite' },
   skins: { sort: 'added', collapsed: { your: false, defaults: false, capes: false, customCapes: false } },
@@ -237,10 +238,21 @@ function applyAppearance() {
     '--fz': String(fs / 14),
     '--font': fontStack(a),
   });
+  syncInGameColors(theme, a);
   document.body.classList.toggle('flat', a.buttonStyle === 'flat');
   document.body.classList.toggle('no-anim', !a.animations);
   applyBackground();
   applyZoom();
+}
+
+// The in-game menu theme is built by the backend from these colours (the theme files live here in the page).
+function syncInGameColors(theme, a) {
+  if (!S.data.inGame || typeof S.data.inGame !== 'object') S.data.inGame = clone(DEFAULT_SETTINGS.inGame);
+  if (!S.data.inGame.colors) S.data.inGame.colors = clone(DEFAULT_SETTINGS.inGame.colors);
+  const accent = expandHex(a.accent && /^#[0-9a-f]{6}$/i.test(a.accent) ? a.accent : theme.colors.accent).toLowerCase();
+  const bg = expandHex(theme.colors.bg).toLowerCase();
+  const cur = S.data.inGame.colors;
+  if (cur.bg !== bg || cur.accent !== accent) { cur.bg = bg; cur.accent = accent; saveSettingsSoon(); }
 }
 
 let bgCache = { name: null, url: null };
