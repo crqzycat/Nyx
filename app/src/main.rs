@@ -877,6 +877,10 @@ async fn play(
                 return;
             }
         }
+        // the Nyx menu theme: a resource pack in the instance folder, switched on or off in options.txt
+        if let Err(e) = ui_settings::apply_menu_theme(&game_dir, &doc, &id) {
+            eprintln!("menu theme: {e}");
+        }
         if launch.override_window {
             // Minecraft reads these keys from options.txt, so no change to the launch code is needed
             let mut set: Vec<(&str, String)> = vec![("fullscreen", launch.fullscreen.to_string())];

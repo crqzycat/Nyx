@@ -327,6 +327,11 @@ function buildBehavior(box) {
       swCtl('Show the log automatically', 'behavior.autoShowLogs', null, 'Opens the Logs tab of the instance when the game starts.'),
       swCtl('Notify when the game closes', 'behavior.notifyOnExit'),
       swCtl('Notify when the game crashes', 'behavior.notifyOnCrash')),
+    panel('In the game',
+      swCtl('Nyx menu theme', 'inGame.menuTheme', () => buildBehavior(box),
+        'Gives the Minecraft title screen the launcher look: night sky background, NYX logo and buttons in your accent color.'),
+      menuPreview(),
+      el('div', { className: 'note', textContent: 'A resource pack is created in the instance folder when the game starts and sits below your own packs. Buttons and option screens need Minecraft 1.20.2 or newer, older versions only get the background and logo. A custom layout of the menu is not possible with a resource pack. Single instances can differ: see Options of the instance.' })),
     panel('Updates',
       swCtl('Check for updates on start', 'behavior.updates.checkOnStart'),
       ctl('Check regularly', intervalSel),
@@ -334,6 +339,17 @@ function buildBehavior(box) {
     panel('Confirmations',
       swCtl('Ask before deleting', 'behavior.confirmDialogs.delete', null, 'Instances, files, mods, accounts and themes.'),
       swCtl('Ask before updating', 'behavior.confirmDialogs.update', null, 'Modpack updates and changing the installation.')));
+}
+
+// A small picture of how the title screen will look, from the colors the backend uses.
+function menuPreview() {
+  const c = S.data.inGame.colors;
+  const view = el('div', { className: 'menu-preview' + (S.data.inGame.menuTheme ? '' : ' off') },
+    el('div', { className: 'mp-logo', textContent: 'NYX' }),
+    ...['Singleplayer', 'Multiplayer', 'Options'].map((l, k) => el('div', { className: 'mp-btn' + (k === 1 ? ' hot' : ''), textContent: l })));
+  view.style.setProperty('--mp-bg', c.bg);
+  view.style.setProperty('--mp-accent', c.accent);
+  return view;
 }
 
 // ---------- shortcuts ----------
