@@ -534,6 +534,6 @@
   dialog.fav-dialog { width:min(94vw, 560px); max-height:90vh; }
 
   /* search lists: endless scrolling and sticky page numbers */
-  .sentinel { display:flex; gap:10px; align-items:center; justify-content:center; padding:calc(14px * var(--d)); color:var(--dim); font-size:calc(12px * var(--fz)); }
+  .sentinel { display:flex; gap:10px; align-items:center; justify-content:center; min-height:32px; color:var(--dim); font-size:calc(12px * var(--fz)); }
   #dResults .item, #addResults .item, #results .item, #packResults .item, .fav-results .item { content-visibility:auto; contain-intrinsic-size:auto 76px; }
   .pager { position:sticky; bottom:0; z-index:3; padding-top:8px; padding-bottom:4px; background:linear-gradient(transparent, color-mix(in srgb, var(--bg) var(--surface-a), transparent) 35%); }

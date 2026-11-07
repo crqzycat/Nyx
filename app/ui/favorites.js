@@ -77,10 +77,11 @@ function buildFavorites(box) {
 
   const results = el('div', { className: 'fav-results' });
   const pager = el('div', { className: 'pager' });
-  const draw = (f) => {
+  const draw = (f, from = 0) => {
     if (f.error && !f.hits.length) { results.replaceChildren(noteEl(f.error)); pager.replaceChildren(); return; }
     if (!f.hits.length) { results.replaceChildren(noteEl('Nothing found.')); pager.replaceChildren(); return; }
-    results.replaceChildren(...f.hits.map((h) => {
+    f.begin(results, from);
+    results.append(...f.hits.slice(from).map((h) => {
       const row = el('div', { className: 'item' }, icon(h.icon_url),
         el('div', { className: 'grow' }, el('div', { className: 't', textContent: h.title }),
           el('div', { className: 'd', textContent: t('by {0} · {1} downloads', [h.author, fmtCount(h.downloads)]) })));

@@ -636,7 +636,7 @@ $('#versionClose').onclick = () => $('#versionDialog').close();
 
 const contentFeed = createFeed({
   fetchPage: (page) => invoke('search_mods_page', { id: current.id, kind, query: $('#modSearch').value.trim(), offset: (page - 1) * PAGE }),
-  render: () => renderResults(),
+  render: (f, from) => renderResults(from),
 });
 
 function searchContent() {
@@ -652,13 +652,13 @@ let installing = false;
 
 const hitKey = (h) => `${current.id}:${kind}:${kind === 'datapack' ? world : ''}:${h.project_id}`;
 
-function renderResults() {
+function renderResults(from = 0) {
   const f = contentFeed;
   const box = $('#results');
   if (f.error && !f.hits.length) { box.replaceChildren(noteEl(f.error)); $('#modPager').replaceChildren(); return; }
-  box.replaceChildren();
+  f.begin(box, from);
   if (f.loaded && !f.hits.length) box.append(noteEl('Nothing found.'));
-  for (const h of f.hits) {
+  for (const h of f.hits.slice(from)) {
     const key = hitKey(h);
     let label = 'Install';
     if (installedIds.has(h.project_id)) label = 'Installed';
@@ -841,7 +841,7 @@ $('#impLauncher').onclick = showLaunchers;
 let packTimer = null;
 const packFeed = createFeed({
   fetchPage: (page) => invoke('search_modpacks_page', { query: $('#packSearch').value.trim(), offset: (page - 1) * PAGE }),
-  render: renderPacks,
+  render: (f, from) => renderPacks(f, from),
 });
 
 function searchPacks() {
@@ -850,12 +850,12 @@ function searchPacks() {
   return packFeed.reset();
 }
 
-function renderPacks(f) {
+function renderPacks(f, from = 0) {
   const box = $('#packResults');
   if (f.error && !f.hits.length) { box.replaceChildren(noteEl(f.error)); $('#packPager').replaceChildren(); return; }
-  box.replaceChildren();
+  f.begin(box, from);
   if (!f.hits.length) { box.append(noteEl('No modpacks found.')); $('#packPager').replaceChildren(); return; }
-  box.append(...f.hits.map((h) => el('div', { className: 'item' },
+  box.append(...f.hits.slice(from).map((h) => el('div', { className: 'item' },
     icon(h.icon_url),
     el('div', { className: 'grow' },
       el('div', { className: 't', textContent: h.title }),
@@ -1296,7 +1296,7 @@ async function mOpenVersions(m) {
 const B = { kind: 'mod', world: null, installed: new Set(), timer: null, token: 0 };
 const addFeed = createFeed({
   fetchPage: (page) => invoke('search_mods_page', { id: M.inst.id, kind: B.kind, query: $('#addSearch').value.trim(), offset: (page - 1) * PAGE }),
-  render: () => renderBResults(),
+  render: (f, from) => renderBResults(from),
 });
 const BQ = { queue: [], keys: new Set(), running: null, busy: false };
 const bKey = (h) => `${M.inst.id}:${B.kind}:${B.kind === 'datapack' ? B.world : ''}:${h.project_id}`;
@@ -1361,14 +1361,15 @@ function fmtCount(n) {
   return String(n);
 }
 
-function renderBResults() {
+// from > 0: only the rows after that index are added; otherwise the list is drawn again (also for button states).
+function renderBResults(from = 0) {
   const f = addFeed;
   const box = $('#addResults');
   if (f.error && !f.hits.length) { box.replaceChildren(noteEl(f.error)); $('#addPager').replaceChildren(); return; }
   if (!f.hits.length && !f.loaded && box.querySelector('.note')) return; // keep "Searching…" / hints
-  box.replaceChildren();
+  f.begin(box, from);
   if (f.loaded && !f.hits.length) box.append(noteEl('Nothing found.'));
-  for (const h of f.hits) {
+  for (const h of f.hits.slice(from)) {
     const key = bKey(h);
     let label = 'Install';
     if (B.installed.has(h.project_id)) label = 'Installed';
@@ -1886,7 +1887,7 @@ const discoverFeed = createFeed({
     sort: $('#dSort').value || null,
     offset: (page - 1) * PAGE,
   }),
-  render: renderDiscover,
+  render: (f, from) => renderDiscover(f, from),
 });
 
 function discoverSearch() {
@@ -1895,13 +1896,13 @@ function discoverSearch() {
   return discoverFeed.reset();
 }
 
-function renderDiscover(f) {
+function renderDiscover(f, from = 0) {
   const box = $('#dResults');
   if (f.error && !f.hits.length) { box.replaceChildren(noteEl(f.error)); $('#dPager').replaceChildren(); return; }
-  box.replaceChildren();
+  f.begin(box, from);
   if (!f.hits.length) { box.append(noteEl('Nothing found.')); $('#dPager').replaceChildren(); return; }
   const onInstall = D.type === 'modpack' ? installModpackFrom : (h) => openInstallDialog(h, D.type);
-  for (const h of f.hits) box.append(hitRow(h, D.type, onInstall));
+  for (const h of f.hits.slice(from)) box.append(hitRow(h, D.type, onInstall));
   f.finish(box, $('#dPager'));
 }
 
