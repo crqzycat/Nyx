@@ -538,10 +538,3 @@
   #dResults .item, #addResults .item, #results .item, #packResults .item, .fav-results .item { content-visibility:auto; contain-intrinsic-size:auto 76px; }
   .pager { position:sticky; bottom:0; z-index:3; padding-top:8px; padding-bottom:4px; background:linear-gradient(transparent, color-mix(in srgb, var(--bg) var(--surface-a), transparent) 35%); }
 
-  /* preview of the in-game title screen */
-  .menu-preview { --mp-bg:#0d0b14; --mp-accent:#8b5cf6; position:relative; height:170px; border-radius:calc(12px * var(--rs)); overflow:hidden; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px;
-    background:linear-gradient(180deg, color-mix(in srgb, var(--mp-bg), #000 45%), var(--mp-bg) 50%, color-mix(in srgb, var(--mp-bg), var(--mp-accent) 38%)); border:1px solid var(--line); }
-  .menu-preview.off { opacity:.45; filter:grayscale(.6); }
-  .mp-logo { font-weight:900; font-size:calc(34px * var(--fz)); letter-spacing:8px; color:var(--mp-accent); text-shadow:3px 3px 0 color-mix(in srgb, var(--mp-bg), #000 70%); margin-bottom:4px; }
-  .mp-btn { width:220px; text-align:center; padding:3px 0; font-size:calc(12px * var(--fz)); color:#fff; background:color-mix(in srgb, #100e18, var(--mp-accent) 20%); border:1px solid color-mix(in srgb, #100e18, var(--mp-accent) 60%); border-radius:3px; }
-  .mp-btn.hot { background:color-mix(in srgb, #100e18, var(--mp-accent) 55%); border-color:color-mix(in srgb, var(--mp-accent), #fff 35%); }

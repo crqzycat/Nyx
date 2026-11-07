@@ -877,33 +877,6 @@ async fn play(
                 return;
             }
         }
-        // the Nyx menu theme: a resource pack in the instance folder, switched on or off in options.txt
-        // Fabric 26.3: a hidden mod made by Nyx replaces the title screen (no resource pack needed).
-        // Everything else: the resource pack theme.
-        let mut env_vars = launch.env.clone();
-        let existing_opts = env_vars
-            .iter()
-            .find(|(k, _)| k == "JAVA_TOOL_OPTIONS")
-            .map(|(_, v)| v.clone())
-            .or_else(|| std::env::var("JAVA_TOOL_OPTIONS").ok());
-        let is_fabric = instance.loader == Loader::parse("fabric");
-        match ui_settings::menu_mod_options(&ui.paths, &doc, &id, &instance.mc_version, is_fabric, &game_dir, existing_opts.as_deref()) {
-            Ok(Some(opts)) => {
-                env_vars.retain(|(k, _)| k != "JAVA_TOOL_OPTIONS");
-                env_vars.push(("JAVA_TOOL_OPTIONS".to_string(), opts));
-                if let Err(e) = ui_settings::drop_menu_pack(&game_dir) {
-                    eprintln!("menu theme: {e}");
-                }
-            }
-            other => {
-                if let Err(e) = other {
-                    eprintln!("menu mod: {e}");
-                }
-                if let Err(e) = ui_settings::apply_menu_theme(&game_dir, &doc, &id) {
-                    eprintln!("menu theme: {e}");
-                }
-            }
-        }
         if launch.override_window {
             // Minecraft reads these keys from options.txt, so no change to the launch code is needed
             let mut set: Vec<(&str, String)> = vec![("fullscreen", launch.fullscreen.to_string())];
@@ -921,7 +894,7 @@ async fn play(
         let progress_id = id.clone();
         let result = {
             let _install = state.install_lock.lock().await;
-            let _env = EnvGuard::set(&env_vars);
+            let _env = EnvGuard::set(&launch.env);
             launch_instance(&client, &dirs, &mut instance, auth, world.as_deref(), move |done, total| {
                 let _ = progress_app.emit(
                     "progress",

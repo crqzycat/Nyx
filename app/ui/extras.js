@@ -256,14 +256,7 @@ function fillExtraOptions() {
   $('#kAccentOn').checked = !!m.accent;
   $('#kAccent').value = m.accent || activeTheme().colors.accent;
   renderTagEditor();
-  $('#kMenu').value = ['on', 'off'].includes(m.menuTheme) ? m.menuTheme : 'default';
 }
-
-$('#kMenu').onchange = (e) => {
-  const m = instMeta(M.inst.id);
-  if (e.target.value === 'default') delete m.menuTheme; else m.menuTheme = e.target.value;
-  saveSettingsSoon();
-};
 
 $('#lSave').onclick = () => {
   const { env, skipped } = parseEnv($('#lEnv').value);
