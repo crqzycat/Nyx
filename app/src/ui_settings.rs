@@ -1262,33 +1262,53 @@ pub fn write_menu_pack(dir: &Path, c: MenuColors) -> Result<bool, String> {
     Ok(true)
 }
 
-/// Adds or removes the pack in the `resourcePacks` line of options.txt and keeps every other line.
-/// A user's own packs stay on top: the pack is inserted right after "vanilla".
+/// Changes one JSON list line of options.txt (`key:["a","b"]`). Returns false when the line could not be understood.
+fn edit_pack_list(lines: &mut Vec<String>, key: &str, id: &str, on: bool, after_vanilla: bool) -> bool {
+    let prefix = format!("{key}:");
+    match lines.iter().position(|l| l.starts_with(&prefix)) {
+        Some(i) => {
+            let Ok(mut list) = serde_json::from_str::<Vec<String>>(&lines[i][prefix.len()..]) else {
+                return false;
+            };
+            let has = list.iter().any(|p| p == id);
+            if on && !has {
+                let at = if after_vanilla && list.first().map(String::as_str) == Some("vanilla") { 1 } else if after_vanilla { 0 } else { list.len() };
+                list.insert(at, id.to_string());
+            } else if !on && has {
+                list.retain(|p| p != id);
+            } else {
+                return true;
+            }
+            lines[i] = format!("{prefix}{}", serde_json::to_string(&list).unwrap_or_default());
+        }
+        None if on => {
+            let list = if after_vanilla { vec!["vanilla".to_string(), id.to_string()] } else { vec![id.to_string()] };
+            lines.push(format!("{prefix}{}", serde_json::to_string(&list).unwrap_or_default()));
+        }
+        None => {}
+    }
+    true
+}
+
+/// Adds or removes the pack in options.txt and keeps every other line.
+/// - `resourcePacks`: the pack goes right after "vanilla", so a user's own packs stay on top.
+/// - `incompatibleResourcePacks`: Minecraft drops a pack from `resourcePacks` at start when it thinks the pack
+///   is for another game version, unless the pack is also listed here. The pack is built for many versions
+///   (the pack format cannot name them all), so it is always listed.
 pub fn set_menu_pack_enabled(options: &str, on: bool) -> String {
     let id = format!("file/{MENU_PACK_NAME}");
     let mut lines: Vec<String> = options.lines().map(String::from).collect();
-    match lines.iter().position(|l| l.starts_with("resourcePacks:")) {
-        Some(i) => {
-            let Ok(mut list) = serde_json::from_str::<Vec<String>>(&lines[i]["resourcePacks:".len()..]) else {
-                return options.to_string(); // not understood: leave the file alone
-            };
-            let has = list.contains(&id);
-            if on && !has {
-                let at = if list.first().map(String::as_str) == Some("vanilla") { 1 } else { 0 };
-                list.insert(at, id);
-            } else if !on && has {
-                list.retain(|p| *p != id);
-            } else {
-                return options.to_string();
-            }
-            lines[i] = format!("resourcePacks:{}", serde_json::to_string(&list).unwrap_or_default());
-        }
-        None => {
-            if !on {
-                return options.to_string();
-            }
-            lines.push(format!("resourcePacks:[\"vanilla\",\"{id}\"]"));
-        }
+    let before = lines.clone();
+    let ok = edit_pack_list(&mut lines, "resourcePacks", &id, on, true);
+    if !ok {
+        return options.to_string(); // not understood: leave the file alone
+    }
+    if !edit_pack_list(&mut lines, "incompatibleResourcePacks", &id, on, false) {
+        lines = before.iter().map(|l| l.to_string()).collect();
+        edit_pack_list(&mut lines, "resourcePacks", &id, on, true);
+    }
+    if lines == before {
+        return options.to_string();
     }
     let mut out = lines.join("\n");
     out.push('\n');
@@ -1740,20 +1760,30 @@ mod tests {
     #[test]
     fn options_txt_resource_pack_line() {
         let id = "file/NyxMenu";
-        // missing line / missing file
-        assert_eq!(set_menu_pack_enabled("", true), format!("resourcePacks:[\"vanilla\",\"{id}\"]\n"));
+        // missing lines / missing file: both lists are written, the pack is also marked as "incompatible" so the game keeps it
+        assert_eq!(
+            set_menu_pack_enabled("", true),
+            format!("resourcePacks:[\"vanilla\",\"{id}\"]\nincompatibleResourcePacks:[\"{id}\"]\n")
+        );
         assert_eq!(set_menu_pack_enabled("", false), "");
         // inserted behind vanilla, other packs and other lines stay
-        let out = set_menu_pack_enabled("fov:70.0\nresourcePacks:[\"vanilla\",\"file/Mine.zip\"]\nlang:de_de\n", true);
+        let src = "fov:70.0\nresourcePacks:[\"vanilla\",\"file/Mine.zip\"]\nincompatibleResourcePacks:[\"file/Old.zip\"]\nlang:de_de\n";
+        let out = set_menu_pack_enabled(src, true);
         assert!(out.contains(&format!("resourcePacks:[\"vanilla\",\"{id}\",\"file/Mine.zip\"]")));
+        assert!(out.contains(&format!("incompatibleResourcePacks:[\"file/Old.zip\",\"{id}\"]")));
         assert!(out.contains("fov:70.0") && out.contains("lang:de_de"));
         // already there: untouched (the user may have moved it)
         assert_eq!(set_menu_pack_enabled(&out, true), out);
-        // switching off removes only this pack
+        // switching off removes only this pack, from both lists
         let off = set_menu_pack_enabled(&out, false);
-        assert!(off.contains("resourcePacks:[\"vanilla\",\"file/Mine.zip\"]") && !off.contains(id));
+        assert!(off.contains("resourcePacks:[\"vanilla\",\"file/Mine.zip\"]") && off.contains("incompatibleResourcePacks:[\"file/Old.zip\"]"));
+        assert!(!off.contains(id));
+        // only resourcePacks exists: the other line is added
+        let only = set_menu_pack_enabled("resourcePacks:[\"vanilla\"]\n", true);
+        assert!(only.contains("incompatibleResourcePacks:[\"file/NyxMenu\"]"));
         // a line we do not understand is not touched
         assert_eq!(set_menu_pack_enabled("resourcePacks:oops\n", true), "resourcePacks:oops\n");
+        assert_eq!(set_menu_pack_enabled("resourcePacks:[\"vanilla\"]\nincompatibleResourcePacks:oops\n", true), "resourcePacks:[\"vanilla\",\"file/NyxMenu\"]\nincompatibleResourcePacks:oops\n");
     }
 
     #[test]
