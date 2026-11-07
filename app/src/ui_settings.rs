@@ -986,7 +986,7 @@ pub fn valid_cape_id(id: &str) -> bool {
 
 pub const MENU_PACK_NAME: &str = "NyxMenu";
 /// Bump when the generated pictures change, so existing packs are rebuilt.
-const MENU_PACK_VERSION: u32 = 1;
+const MENU_PACK_VERSION: u32 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
@@ -1224,10 +1224,15 @@ pub fn write_menu_pack(dir: &Path, c: MenuColors) -> Result<bool, String> {
         return Ok(false);
     }
     let tex = dir.join("assets/minecraft/textures/gui");
+    // Minecraft 1.21.9 and newer (26.x) read `min_format` / `max_format` and reject a pack without them
+    // ("missing mandatory fields min_format and max_format"), so the pack stayed invisible and the menu vanilla.
+    // `pack_format` + `supported_formats` stay for 1.20.2 - 1.21.8, which do not know the new fields.
     let mcmeta = json!({ "pack": {
+        "description": "Nyx menu theme (made by the launcher)",
         "pack_format": 34,
-        "supported_formats": { "min_inclusive": 15, "max_inclusive": 1000 },
-        "description": "Nyx menu theme (made by the launcher)"
+        "supported_formats": [15, 1000],
+        "min_format": 15,
+        "max_format": 1000
     } });
     write_atomic(&dir.join("pack.mcmeta"), &serde_json::to_vec_pretty(&mcmeta).map_err(|e| e.to_string())?)?;
     for face in 0..6 {
@@ -1708,6 +1713,9 @@ mod tests {
         assert_eq!(png_size(&tex.join("menu_background.png")), (16, 16));
         let meta: Value = serde_json::from_slice(&std::fs::read(dir.join("pack.mcmeta")).unwrap()).unwrap();
         assert!(meta["pack"]["pack_format"].is_number());
+        // 26.x needs the new range fields, older versions the old ones
+        assert!(meta["pack"]["min_format"].is_number() && meta["pack"]["max_format"].is_number());
+        assert!(meta["pack"]["supported_formats"].is_array());
         // nothing changed: nothing is rewritten; other colours: rebuilt
         assert!(!write_menu_pack(&dir, c).unwrap());
         let mut other = defaults();
