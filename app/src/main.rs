@@ -878,7 +878,7 @@ async fn play(
             }
         }
         // the Nyx menu theme: a resource pack in the instance folder, switched on or off in options.txt
-        if let Err(e) = ui_settings::apply_menu_theme(&game_dir, &doc, &id) {
+        if let Err(e) = ui_settings::apply_menu_theme(&game_dir, &doc, &id, &instance.mc_version) {
             eprintln!("menu theme: {e}");
         }
         if launch.override_window {

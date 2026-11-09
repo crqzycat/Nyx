@@ -1297,9 +1297,12 @@ fn edit_pack_list(lines: &mut Vec<String>, key: &str, id: &str, on: bool, after_
 /// Adds or removes the pack in options.txt and keeps every other line.
 /// - `resourcePacks`: the pack goes right after "vanilla", so a user's own packs stay on top.
 /// - `incompatibleResourcePacks`: Minecraft drops a pack from `resourcePacks` at start when it thinks the pack
-///   is for another game version, unless the pack is also listed here. The pack is built for many versions
-///   (the pack format cannot name them all), so it is always listed.
-pub fn set_menu_pack_enabled(options: &str, on: bool) -> String {
+///   is for another game version, unless the pack is also listed here. That list is only for packs the game
+///   sees as incompatible: when a pack is compatible AND listed here, the game removes it from the list and
+///   does NOT select the pack for that start (the pack stays off, every start). So `flag_incompatible` must be
+///   true only for versions that really see the pack as incompatible (see `needs_incompatible_flag`);
+///   otherwise the entry is removed.
+pub fn set_menu_pack_enabled(options: &str, on: bool, flag_incompatible: bool) -> String {
     let id = format!("file/{MENU_PACK_NAME}");
     let mut lines: Vec<String> = options.lines().map(String::from).collect();
     let before = lines.clone();
@@ -1307,7 +1310,7 @@ pub fn set_menu_pack_enabled(options: &str, on: bool) -> String {
     if !ok {
         return options.to_string(); // not understood: leave the file alone
     }
-    if !edit_pack_list(&mut lines, "incompatibleResourcePacks", &id, on, false) {
+    if !edit_pack_list(&mut lines, "incompatibleResourcePacks", &id, on && flag_incompatible, false) {
         lines = before.iter().map(|l| l.to_string()).collect();
         edit_pack_list(&mut lines, "resourcePacks", &id, on, true);
     }
@@ -1319,15 +1322,33 @@ pub fn set_menu_pack_enabled(options: &str, on: bool) -> String {
     out
 }
 
+/// Minecraft before 1.20.2 does not know `supported_formats` / `min_format`, so it sees the pack (format 34)
+/// as made for another version and only keeps it when it is listed as incompatible.
+/// 1.20.2 and newer (including 26.x and snapshots) see the pack as compatible: there it must NOT be listed.
+pub fn needs_incompatible_flag(mc_version: &str) -> bool {
+    let mut parts = mc_version.split('.');
+    if parts.next() != Some("1") {
+        return false;
+    }
+    let Some(minor) = parts.next().and_then(|m| m.parse::<u32>().ok()) else {
+        return false;
+    };
+    let patch = parts
+        .next()
+        .and_then(|p| p.split(|c: char| !c.is_ascii_digit()).next().and_then(|d| d.parse::<u32>().ok()))
+        .unwrap_or(0);
+    minor < 20 || (minor == 20 && patch < 2)
+}
+
 /// Called before the game starts: builds the pack when needed and switches it on or off for this instance.
-pub fn apply_menu_theme(game_dir: &Path, settings: &Value, instance_id: &str) -> Result<(), String> {
+pub fn apply_menu_theme(game_dir: &Path, settings: &Value, instance_id: &str, mc_version: &str) -> Result<(), String> {
     let on = menu_theme_enabled(settings, instance_id);
     let options = game_dir.join("options.txt");
     let old = std::fs::read_to_string(&options).unwrap_or_default();
     if on {
         write_menu_pack(&game_dir.join("resourcepacks").join(MENU_PACK_NAME), menu_colors(settings))?;
     }
-    let new = set_menu_pack_enabled(&old, on);
+    let new = set_menu_pack_enabled(&old, on, needs_incompatible_flag(mc_version));
     if new != old {
         std::fs::create_dir_all(game_dir).map_err(|e| e.to_string())?;
         write_atomic(&options, new.as_bytes())?;
@@ -1767,30 +1788,48 @@ mod tests {
     #[test]
     fn options_txt_resource_pack_line() {
         let id = "file/NyxMenu";
-        // missing lines / missing file: both lists are written, the pack is also marked as "incompatible" so the game keeps it
+        // old game versions: both lists are written, the pack is also marked as "incompatible" so the game keeps it
         assert_eq!(
-            set_menu_pack_enabled("", true),
+            set_menu_pack_enabled("", true, true),
             format!("resourcePacks:[\"vanilla\",\"{id}\"]\nincompatibleResourcePacks:[\"{id}\"]\n")
         );
-        assert_eq!(set_menu_pack_enabled("", false), "");
+        assert_eq!(set_menu_pack_enabled("", false, true), "");
         // inserted behind vanilla, other packs and other lines stay
         let src = "fov:70.0\nresourcePacks:[\"vanilla\",\"file/Mine.zip\"]\nincompatibleResourcePacks:[\"file/Old.zip\"]\nlang:de_de\n";
-        let out = set_menu_pack_enabled(src, true);
+        let out = set_menu_pack_enabled(src, true, true);
         assert!(out.contains(&format!("resourcePacks:[\"vanilla\",\"{id}\",\"file/Mine.zip\"]")));
         assert!(out.contains(&format!("incompatibleResourcePacks:[\"file/Old.zip\",\"{id}\"]")));
         assert!(out.contains("fov:70.0") && out.contains("lang:de_de"));
         // already there: untouched (the user may have moved it)
-        assert_eq!(set_menu_pack_enabled(&out, true), out);
+        assert_eq!(set_menu_pack_enabled(&out, true, true), out);
         // switching off removes only this pack, from both lists
-        let off = set_menu_pack_enabled(&out, false);
+        let off = set_menu_pack_enabled(&out, false, true);
         assert!(off.contains("resourcePacks:[\"vanilla\",\"file/Mine.zip\"]") && off.contains("incompatibleResourcePacks:[\"file/Old.zip\"]"));
         assert!(!off.contains(id));
         // only resourcePacks exists: the other line is added
-        let only = set_menu_pack_enabled("resourcePacks:[\"vanilla\"]\n", true);
+        let only = set_menu_pack_enabled("resourcePacks:[\"vanilla\"]\n", true, true);
         assert!(only.contains("incompatibleResourcePacks:[\"file/NyxMenu\"]"));
         // a line we do not understand is not touched
-        assert_eq!(set_menu_pack_enabled("resourcePacks:oops\n", true), "resourcePacks:oops\n");
-        assert_eq!(set_menu_pack_enabled("resourcePacks:[\"vanilla\"]\nincompatibleResourcePacks:oops\n", true), "resourcePacks:[\"vanilla\",\"file/NyxMenu\"]\nincompatibleResourcePacks:oops\n");
+        // new game versions: the pack must not be in the incompatible list (the game would then leave it unselected)
+        let new_only = set_menu_pack_enabled("fov:70.0\n", true, false);
+        assert_eq!(new_only, format!("fov:70.0\nresourcePacks:[\"vanilla\",\"{id}\"]\n"));
+        let had = format!("resourcePacks:[\"vanilla\",\"{id}\"]\nincompatibleResourcePacks:[\"file/Old.zip\",\"{id}\"]\n");
+        assert_eq!(
+            set_menu_pack_enabled(&had, true, false),
+            format!("resourcePacks:[\"vanilla\",\"{id}\"]\nincompatibleResourcePacks:[\"file/Old.zip\"]\n")
+        );
+        // a line we do not understand is not touched
+        assert_eq!(set_menu_pack_enabled("resourcePacks:oops\n", true, true), "resourcePacks:oops\n");
+        assert_eq!(set_menu_pack_enabled("resourcePacks:[\"vanilla\"]\nincompatibleResourcePacks:oops\n", true, true), "resourcePacks:[\"vanilla\",\"file/NyxMenu\"]\nincompatibleResourcePacks:oops\n");
+    }
+
+    #[test]
+    fn incompatible_flag_only_for_old_versions() {
+        assert!(needs_incompatible_flag("1.19.4") && needs_incompatible_flag("1.20") && needs_incompatible_flag("1.20.1"));
+        assert!(needs_incompatible_flag("1.20.1-pre1") && needs_incompatible_flag("1.8.9"));
+        for v in ["1.20.2", "1.21.1", "1.21.11", "26.3", "26.3.1", "24w14a", "1.20.2-rc1", "b1.7.3", ""] {
+            assert!(!needs_incompatible_flag(v), "{v}");
+        }
     }
 
     #[test]
@@ -1799,15 +1838,17 @@ mod tests {
         let game = p.root.join("game");
         let mut s = defaults();
         s["inGame"]["menuTheme"] = json!(true);
-        apply_menu_theme(&game, &s, "a").unwrap();
+        apply_menu_theme(&game, &s, "a", "26.3").unwrap();
         assert!(game.join("resourcepacks/NyxMenu/pack.mcmeta").exists());
-        assert!(std::fs::read_to_string(game.join("options.txt")).unwrap().contains("file/NyxMenu"));
+        let opts = std::fs::read_to_string(game.join("options.txt")).unwrap();
+        assert!(opts.contains("file/NyxMenu"));
+        assert!(!opts.contains("incompatibleResourcePacks")); // 26.3 sees the pack as compatible
         s["inGame"]["menuTheme"] = json!(false);
-        apply_menu_theme(&game, &s, "a").unwrap();
+        apply_menu_theme(&game, &s, "a", "26.3").unwrap();
         assert!(!std::fs::read_to_string(game.join("options.txt")).unwrap().contains("file/NyxMenu"));
         // off and no options.txt yet: nothing is created
         let other = p.root.join("other");
-        apply_menu_theme(&other, &s, "a").unwrap();
+        apply_menu_theme(&other, &s, "a", "26.3").unwrap();
         assert!(!other.exists());
     }
 
