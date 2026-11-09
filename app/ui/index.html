@@ -322,6 +322,7 @@
             <div class="o-icon-btns">
               <button id="oFolder">Open game folder</button>
               <button id="oDuplicate">Duplicate</button>
+              <button id="oImportFrom">Import from another instance</button>
               <button id="oExport">Export as .mrpack</button>
             </div>
           </div>
@@ -426,6 +427,18 @@
       <div class="list" id="impList"></div>
     </div>
     <div class="row"><button id="impBack" style="display:none">Back</button><button id="impClose">Close</button></div>
+  </div>
+</dialog>
+
+<dialog id="instImportDialog" class="wide">
+  <div class="dbody">
+    <h3>Import from another instance</h3>
+    <div class="note" id="iiTarget"></div>
+    <label>Copy from <select id="iiFrom"></select></label>
+    <div id="iiList"></div>
+    <div class="warn" id="iiWarn"></div>
+    <div class="note">Files with the same name in this instance are replaced, everything else stays. A replaced settings file is kept as a .bak file next to it. Close the game of both instances first.</div>
+    <div class="row"><button id="iiCancel">Cancel</button><button class="primary" id="iiGo">Import</button></div>
   </div>
 </dialog>
 

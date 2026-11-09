@@ -522,6 +522,52 @@ async fn duplicate_instance(state: State<'_, AppState>, id: String) -> Result<In
     instance.duplicate(&state.dirs).await.map_err(err)
 }
 
+/// What another instance has that can be copied into this one (preview of the import dialog).
+#[tauri::command]
+async fn import_preview(
+    state: State<'_, AppState>,
+    from_id: String,
+    to_id: String,
+) -> Result<serde_json::Value, String> {
+    let from = Instance::load(&state.dirs, &from_id).await.map_err(err)?;
+    let to = Instance::load(&state.dirs, &to_id).await.map_err(err)?;
+    let from_dir = from.game_dir(&state.dirs);
+    let items = tauri::async_runtime::spawn_blocking(move || ui_settings::import_preview(&from_dir))
+        .await
+        .map_err(err)?;
+    Ok(json!({
+        "items": items,
+        "same_version": from.mc_version == to.mc_version,
+        "same_loader": from.loader == to.loader,
+    }))
+}
+
+/// Copies settings and files (see `ui_settings::IMPORT_CATEGORIES`) from one instance into another.
+#[tauri::command]
+async fn import_from_instance(
+    state: State<'_, AppState>,
+    from_id: String,
+    to_id: String,
+    categories: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    if from_id == to_id {
+        return Err("Choose another instance".into());
+    }
+    {
+        let active = state.active.lock().await;
+        if active.contains(&from_id) || active.contains(&to_id) {
+            return Err("Close the game of both instances before importing".into());
+        }
+    }
+    let from = Instance::load(&state.dirs, &from_id).await.map_err(err)?;
+    let to = Instance::load(&state.dirs, &to_id).await.map_err(err)?;
+    let (from_dir, to_dir) = (from.game_dir(&state.dirs), to.game_dir(&state.dirs));
+    let st = tauri::async_runtime::spawn_blocking(move || ui_settings::import_from_instance(&from_dir, &to_dir, &categories))
+        .await
+        .map_err(err)??;
+    Ok(json!({ "files": st.files, "bytes": st.bytes }))
+}
+
 #[tauri::command]
 async fn loader_versions(
     state: State<'_, AppState>,
@@ -1452,6 +1498,8 @@ fn main() {
             open_url,
             save_settings,
             duplicate_instance,
+            import_preview,
+            import_from_instance,
             loader_versions,
             change_installation,
             get_icons,

@@ -287,3 +287,79 @@ function saveAccentChoice() {
 $('#kAccentOn').onchange = saveAccentChoice;
 $('#kAccent').oninput = () => { $('#kAccentOn').checked = true; saveAccentChoice(); };
 wireRam();
+
+// ---------- import settings and files from another instance ----------
+const II_LABELS = {
+  options: ['Game settings', 'Controls, video and sound options'],
+  servers: ['Server list', 'The servers of the Multiplayer screen'],
+  resourcepacks: ['Resource packs', 'The packs in the resourcepacks folder'],
+  shaders: ['Shader packs', 'With their settings'],
+  config: ['Mod settings', 'The config folder'],
+  mods: ['Mods', 'Works only with the same Minecraft version and loader'],
+  saves: ['Worlds', 'Copies all worlds'],
+};
+let iiInstances = [];
+let iiState = { same_version: true, same_loader: true };
+
+const iiKeys = () => [...document.querySelectorAll('#iiList input:checked')].map((c) => c.dataset.key);
+
+function iiUpdate() {
+  const keys = iiKeys();
+  const w = [];
+  if (keys.includes('mods') && !(iiState.same_version && iiState.same_loader)) w.push(t('The mods may not work: the other instance uses another Minecraft version or loader.'));
+  if ((keys.includes('config') || keys.includes('options')) && !iiState.same_version) w.push(t('The other instance uses another Minecraft version. The game may reset settings it does not understand.'));
+  $('#iiWarn').textContent = w.join(' ');
+  $('#iiGo').disabled = !keys.length;
+}
+
+async function iiPreview() {
+  const list = $('#iiList');
+  list.replaceChildren(el('p', { className: 'note', textContent: 'Looking at the files…' }));
+  $('#iiGo').disabled = true;
+  $('#iiWarn').textContent = '';
+  let p;
+  try { p = await invoke('import_preview', { fromId: $('#iiFrom').value, toId: M.inst.id }); } catch (e) {
+    list.replaceChildren(el('p', { className: 'note', textContent: String(e) }));
+    return;
+  }
+  iiState = p;
+  const same = p.same_version && p.same_loader;
+  const on = { options: true, servers: true, resourcepacks: true, shaders: true, config: same, mods: false, saves: false };
+  list.replaceChildren();
+  for (const it of p.items) {
+    const [name, desc] = II_LABELS[it.key] || [it.key, ''];
+    const cb = el('input', { type: 'checkbox', checked: it.present && !!on[it.key], disabled: !it.present, onchange: iiUpdate });
+    cb.dataset.key = it.key;
+    list.append(el('label', { className: 'check', title: desc },
+      cb, el('span', { textContent: name }),
+      el('span', { className: 'note', textContent: it.present ? `${fmtSize(it.bytes)} · ${t('{0} files', [it.files])}` : t('Nothing to import') })));
+  }
+  iiUpdate();
+}
+
+$('#oImportFrom').onclick = async () => {
+  let all = [];
+  try { all = await invoke('list_instances'); } catch (e) { setStatus(String(e), true); return; }
+  iiInstances = all.filter((i) => i.id !== M.inst.id);
+  if (!iiInstances.length) { setStatus('There is no other instance to import from.', true); return; }
+  $('#iiTarget').textContent = t('Into: {0}', [M.inst.name]);
+  $('#iiFrom').replaceChildren(...iiInstances.map((i) => el('option', { value: i.id, textContent: `${i.name} · ${i.mc_version} · ${LOADER_NAMES[i.loader] || i.loader}` })));
+  $('#instImportDialog').showModal();
+  iiPreview();
+};
+$('#iiFrom').onchange = iiPreview;
+$('#iiCancel').onclick = () => $('#instImportDialog').close();
+$('#iiGo').onclick = async () => {
+  const keys = iiKeys();
+  const src = iiInstances.find((i) => i.id === $('#iiFrom').value);
+  if (!keys.length || !src) return;
+  if ((keys.includes('mods') || keys.includes('saves'))
+    && !(await confirmDialog('Replace existing files?', t('Mods and worlds with the same name in "{0}" are replaced for good.', [M.inst.name]), 'Import'))) return;
+  $('#instImportDialog').close();
+  setStatus(t('Copying from {0}… this can take a while', [src.name]));
+  try {
+    const r = await invoke('import_from_instance', { fromId: src.id, toId: M.inst.id, categories: keys });
+    setStatus(t('Imported {0} files ({1}) from {2}', [r.files, fmtSize(r.bytes), src.name]));
+    if (keys.includes('mods')) loadInstalled();
+  } catch (e) { setStatus(String(e), true); }
+};

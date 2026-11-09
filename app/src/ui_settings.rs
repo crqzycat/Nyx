@@ -1396,6 +1396,124 @@ pub fn patch_options_txt(existing: &str, set: &[(&str, String)]) -> String {
     out
 }
 
+// ---------------------------------------------------------------------------------------------
+// import settings and files from another instance
+// ---------------------------------------------------------------------------------------------
+
+/// What can be copied from one instance to another: key -> paths inside the game folder.
+pub const IMPORT_CATEGORIES: &[(&str, &[&str])] = &[
+    ("options", &["options.txt", "optionsof.txt"]),
+    ("servers", &["servers.dat"]),
+    ("resourcepacks", &["resourcepacks"]),
+    ("shaders", &["shaderpacks", "optionsshaders.txt"]),
+    ("config", &["config"]),
+    ("mods", &["mods"]),
+    ("saves", &["saves"]),
+];
+
+fn import_paths(key: &str) -> Option<&'static [&'static str]> {
+    IMPORT_CATEGORIES.iter().find(|(k, _)| *k == key).map(|(_, p)| *p)
+}
+
+/// Never copied: the lock file of a world and the theme pack, which Nyx makes for every instance itself.
+fn import_skipped(name: &str) -> bool {
+    name == "session.lock" || name == MENU_PACK_NAME
+}
+
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CopyStats {
+    pub files: u64,
+    pub bytes: u64,
+}
+
+fn walk_stats(path: &Path, st: &mut CopyStats) {
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return };
+    if meta.file_type().is_symlink() {
+        return;
+    }
+    if meta.is_file() {
+        st.files += 1;
+        st.bytes += meta.len();
+    } else if meta.is_dir() {
+        if let Ok(rd) = std::fs::read_dir(path) {
+            for e in rd.flatten() {
+                if !import_skipped(&e.file_name().to_string_lossy()) {
+                    walk_stats(&e.path(), st);
+                }
+            }
+        }
+    }
+}
+
+/// Copies a file or a folder. Same names are replaced, everything else in the target stays. Symlinks are skipped.
+fn copy_tree(src: &Path, dst: &Path, st: &mut CopyStats) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
+    if meta.file_type().is_symlink() {
+        return Ok(());
+    }
+    if meta.is_dir() {
+        std::fs::create_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+        for e in std::fs::read_dir(src).map_err(|e| format!("{}: {e}", src.display()))?.flatten() {
+            let name = e.file_name();
+            if !import_skipped(&name.to_string_lossy()) {
+                copy_tree(&e.path(), &dst.join(&name), st)?;
+            }
+        }
+    } else if meta.is_file() {
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::copy(src, dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+        st.files += 1;
+        st.bytes += meta.len();
+    }
+    Ok(())
+}
+
+/// What the other instance has, for the preview: one entry per category with file count and size.
+pub fn import_preview(from: &Path) -> Vec<Value> {
+    IMPORT_CATEGORIES
+        .iter()
+        .map(|(key, paths)| {
+            let mut st = CopyStats::default();
+            for rel in paths.iter() {
+                walk_stats(&from.join(rel), &mut st);
+            }
+            json!({ "key": key, "present": st.files > 0, "files": st.files, "bytes": st.bytes })
+        })
+        .collect()
+}
+
+/// Copies the chosen categories from one game folder into another.
+/// A single file that gets replaced (options.txt, servers.dat ...) is kept next to it as `<name>.bak`.
+pub fn import_from_instance(from: &Path, to: &Path, categories: &[String]) -> Result<CopyStats, String> {
+    if from == to {
+        return Err("Choose another instance".into());
+    }
+    for key in categories {
+        if import_paths(key).is_none() {
+            return Err(format!("Unknown category: {key}"));
+        }
+    }
+    let mut st = CopyStats::default();
+    for key in categories {
+        for rel in import_paths(key).unwrap_or(&[]) {
+            let src = from.join(rel);
+            if !src.exists() {
+                continue;
+            }
+            let dst = to.join(rel);
+            if src.is_file() && dst.is_file() {
+                let mut bak = dst.clone().into_os_string();
+                bak.push(".bak");
+                let _ = std::fs::copy(&dst, &bak);
+            }
+            copy_tree(&src, &dst, &mut st)?;
+        }
+    }
+    Ok(st)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1850,6 +1968,49 @@ mod tests {
         let other = p.root.join("other");
         apply_menu_theme(&other, &s, "a", "26.3").unwrap();
         assert!(!other.exists());
+    }
+
+    #[test]
+    fn import_between_instances() {
+        let p = tmp("importinst");
+        let a = p.root.join("a");
+        let b = p.root.join("b");
+        let put = |path: std::path::PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        put(a.join("options.txt"), "fov:90\n");
+        put(a.join("servers.dat"), "srv");
+        put(a.join("config/mod.toml"), "new");
+        put(a.join("resourcepacks/Cool.zip"), "zip");
+        put(a.join("resourcepacks/NyxMenu/pack.mcmeta"), "theme"); // made by Nyx: not copied
+        put(a.join("saves/World/level.dat"), "lvl");
+        put(a.join("saves/World/session.lock"), "lock"); // not copied
+        put(b.join("options.txt"), "fov:70\n");
+        put(b.join("config/mod.toml"), "old");
+        put(b.join("config/other.toml"), "stays");
+
+        // the preview counts only what is really there
+        let pre = import_preview(&a);
+        let get = |k: &str| pre.iter().find(|v| v["key"] == k).unwrap().clone();
+        assert_eq!(get("options")["present"], true);
+        assert_eq!(get("resourcepacks")["files"], 1);
+        assert_eq!(get("saves")["files"], 1);
+        assert_eq!(get("mods")["present"], false);
+
+        let all: Vec<String> = ["options", "config", "resourcepacks", "saves", "mods"].iter().map(|s| s.to_string()).collect();
+        let st = import_from_instance(&a, &b, &all).unwrap();
+        assert_eq!(st.files, 4);
+        assert_eq!(std::fs::read_to_string(b.join("options.txt")).unwrap(), "fov:90\n");
+        assert_eq!(std::fs::read_to_string(b.join("options.txt.bak")).unwrap(), "fov:70\n"); // the old file is kept
+        assert_eq!(std::fs::read_to_string(b.join("config/mod.toml")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(b.join("config/other.toml")).unwrap(), "stays");
+        assert!(b.join("resourcepacks/Cool.zip").exists() && !b.join("resourcepacks/NyxMenu").exists());
+        assert!(b.join("saves/World/level.dat").exists() && !b.join("saves/World/session.lock").exists());
+        assert!(!b.join("servers.dat").exists() && !b.join("mods").exists()); // not chosen / not there
+
+        assert!(import_from_instance(&a, &a, &["options".to_string()]).is_err());
+        assert!(import_from_instance(&a, &b, &["../etc".to_string()]).is_err());
     }
 
     #[test]
