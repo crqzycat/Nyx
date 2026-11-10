@@ -612,3 +612,4 @@
   #srvRoot { width:100%; max-width:1180px; margin:0 auto; }
   #srvRoot .panel { margin:0 0 calc(14px * var(--d)); }
   #srvRoot .srv-settings .panel { margin:0; }
+  .srv-check { display:flex; align-items:center; gap:8px; margin:8px 0; color:var(--dim); font-size:calc(12px * var(--fz)); cursor:pointer; }

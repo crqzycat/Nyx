@@ -1142,30 +1142,38 @@ impl Servers {
         self.dir(id).join("data").join(kind)
     }
 
-    /// The newest release for this server's Minecraft version and loaders (falls back to beta/alpha builds).
-    async fn latest_version(&self, meta: &Meta, project_id: &str) -> Result<Option<Value>, String> {
+    /// The newest release for this server's Minecraft version and loaders (beta/alpha if there is no release).
+    /// With `any_version` a build for another Minecraft version is used when none exists for this one.
+    /// The flag in the result tells whether the build is listed for this Minecraft version.
+    async fn latest_version(&self, meta: &Meta, project_id: &str, any_version: bool) -> Result<Option<(Value, bool)>, String> {
         let (loaders, _) = content_info(&meta.software).ok_or("Vanilla servers cannot use plugins or mods")?;
-        let url = format!(
-            "https://api.modrinth.com/v2/project/{}/version?loaders={}&game_versions={}",
-            urlenc(project_id),
-            urlenc(&serde_json::to_string(loaders).unwrap_or_default()),
-            urlenc(&serde_json::to_string(&[&meta.mc_version]).unwrap_or_default()),
-        );
-        let v = self.get_json(&url).await?;
-        let arr = v.as_array().cloned().unwrap_or_default();
-        Ok(arr.iter().find(|x| x["version_type"] == "release").or_else(|| arr.first()).cloned())
+        let base = format!("https://api.modrinth.com/v2/project/{}/version?loaders={}", urlenc(project_id), urlenc(&serde_json::to_string(loaders).unwrap_or_default()));
+        let pick = |v: &Value| -> Option<Value> {
+            let arr = v.as_array()?;
+            arr.iter().find(|x| x["version_type"] == "release").or_else(|| arr.first()).cloned()
+        };
+        let exact = self.get_json(&format!("{base}&game_versions={}", urlenc(&serde_json::to_string(&[&meta.mc_version]).unwrap_or_default()))).await?;
+        if let Some(v) = pick(&exact) {
+            return Ok(Some((v, true)));
+        }
+        if any_version {
+            let all = self.get_json(&base).await?;
+            return Ok(pick(&all).map(|v| (v, false)));
+        }
+        Ok(None)
     }
 
-    pub async fn content_search(&self, id: &str, query: &str, offset: u32) -> Result<Value, String> {
+    pub async fn content_search(&self, id: &str, query: &str, offset: u32, any_version: bool) -> Result<Value, String> {
         let meta = self.load(id)?;
         let (loaders, kind) = content_info(&meta.software).ok_or("Vanilla servers cannot use plugins or mods. Create a Paper or Fabric server instead.")?;
-        let mut facets = vec![
-            json!(["project_type:mod"]),
-            json!([format!("versions:{}", meta.mc_version)]),
-            Value::Array(loaders.iter().map(|l| json!(format!("categories:{l}"))).collect()),
-        ];
+        // plugins are "plugin" projects on Modrinth, older ones are "mod" projects with a plugin loader
+        let types = if kind == "plugins" { json!(["project_type:plugin", "project_type:mod"]) } else { json!(["project_type:mod"]) };
+        let mut facets = vec![types, Value::Array(loaders.iter().map(|l| json!(format!("categories:{l}"))).collect())];
+        if !any_version {
+            facets.push(json!([format!("versions:{}", meta.mc_version)]));
+        }
         if kind == "mods" {
-            facets.push(json!(["server_side:required", "server_side:optional"]));
+            facets.push(json!(["server_side:required", "server_side:optional", "server_side:unknown"]));
         }
         let q = query.trim();
         let url = format!(
@@ -1194,7 +1202,7 @@ impl Servers {
     }
 
     /// Installs (or updates) a project together with the projects it requires. Returns what was added.
-    pub async fn content_install(&self, id: &str, project_id: &str) -> Result<Vec<Value>, String> {
+    pub async fn content_install(&self, id: &str, project_id: &str, any_version: bool) -> Result<Vec<Value>, String> {
         let meta = self.load(id)?;
         let (_, kind) = content_info(&meta.software).ok_or("Vanilla servers cannot use plugins or mods")?;
         if !valid_project_id(project_id) {
@@ -1214,7 +1222,7 @@ impl Servers {
             if seen.len() > 25 {
                 return Err("This project needs too many other projects".into());
             }
-            let Some(ver) = self.latest_version(&meta, &pid).await? else {
+            let Some((ver, exact)) = self.latest_version(&meta, &pid, any_version).await? else {
                 let what = if is_dep { format!("A required project ({pid})") } else { "This project".to_string() };
                 return Err(format!("{what} has no version for {} {}", srvlabel(&meta.software), meta.mc_version));
             };
@@ -1255,7 +1263,9 @@ impl Servers {
                 file: name,
                 dependency: is_dep,
             };
-            added.push(json!(entry));
+            let mut shown = json!(entry);
+            shown["exact"] = json!(exact);
+            added.push(shown);
             list.push(entry);
             self.write_content(id, &list)?;
         }
@@ -1311,7 +1321,7 @@ impl Servers {
         let meta = self.load(id)?;
         let mut out = Vec::new();
         for c in self.read_content(id) {
-            if let Ok(Some(v)) = self.latest_version(&meta, &c.project_id).await {
+            if let Ok(Some((v, _))) = self.latest_version(&meta, &c.project_id, true).await {
                 if s(&v, "id") != c.version_id {
                     out.push(json!({ "project_id": c.project_id, "title": c.title, "version_number": s(&v, "version_number") }));
                 }

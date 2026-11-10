@@ -812,5 +812,7 @@ I18N.de = {
  "Add plugins to {0}": "Plugins zu {0} hinzufügen",
  "Add mods to {0}": "Mods zu {0} hinzufügen",
  "Installed {0}": "{0} installiert",
- "Installed {0}. Restart the server to load it.": "{0} installiert. Starte den Server neu, um es zu laden."
+ "Installed {0}. Restart the server to load it.": "{0} installiert. Starte den Server neu, um es zu laden.",
+ "Also show projects that are not listed for this Minecraft version": "Auch Projekte anzeigen, die nicht für diese Minecraft-Version gelistet sind",
+ "Installed {0}. {1} not listed for Minecraft {2}, it may not work.": "{0} installiert. {1} nicht für Minecraft {2} gelistet, es funktioniert eventuell nicht."
 };

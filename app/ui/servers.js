@@ -367,7 +367,7 @@ async function renderServerContent(body, s) {
       const btns = [];
       if (upd) btns.push(el('button', { className: 'primary small', textContent: t('Update to {0}', [upd]), onclick: () => srvAction(async () => {
         setStatus(t('Updating {0}…', [c.title]));
-        await invoke('server_content_install', { id: s.id, projectId: c.project_id });
+        await invoke('server_content_install', { id: s.id, projectId: c.project_id, anyVersion: true });
         delete SRV.updates[c.project_id];
         setStatus(t('{0} updated', [c.title]));
         renderServerBody();
@@ -396,7 +396,7 @@ async function renderServerContent(body, s) {
 
 const SADD = { s: null, installed: new Set(), busy: new Set(), btns: new Map(), timer: null };
 const srvAddFeed = createFeed({
-  fetchPage: (page) => invoke('server_content_search', { id: SADD.s.id, query: $('#srvAddSearch').value.trim(), offset: (page - 1) * PAGE }),
+  fetchPage: (page) => invoke('server_content_search', { id: SADD.s.id, query: $('#srvAddSearch').value.trim(), offset: (page - 1) * PAGE, anyVersion: $('#srvAddAny').checked }),
   render: (f, from) => renderSrvAdd(from),
 });
 
@@ -407,6 +407,7 @@ async function openSrvAdd(s) {
   const plugins = srvKind(s.software) === 'plugins';
   $('#srvAddTitle').textContent = t(plugins ? 'Add plugins to {0}' : 'Add mods to {0}', [s.name]);
   $('#srvAddSearch').value = '';
+  $('#srvAddAny').checked = false;
   $('#srvAddDialog').showModal();
   try { (await invoke('server_content_list', { id: s.id })).forEach((c) => c.project_id && SADD.installed.add(c.project_id)); } catch (e) { void e; }
   srvAddFeed.reset();
@@ -453,10 +454,12 @@ async function srvAddInstall(h) {
   srvAddRefresh(h.project_id);
   setStatus(t('Installing {0}…', [h.title]));
   try {
-    const added = await invoke('server_content_install', { id: s.id, projectId: h.project_id });
+    const added = await invoke('server_content_install', { id: s.id, projectId: h.project_id, anyVersion: $('#srvAddAny').checked });
     added.forEach((c) => SADD.installed.add(c.project_id));
     const names = added.map((c) => c.title).join(', ');
-    setStatus(s.state === 'stopped' ? t('Installed {0}', [names]) : t('Installed {0}. Restart the server to load it.', [names]));
+    const unlisted = added.filter((c) => c.exact === false).map((c) => c.title);
+    if (unlisted.length) setStatus(t('Installed {0}. {1} not listed for Minecraft {2}, it may not work.', [names, unlisted.join(', '), s.mcVersion]), true);
+    else setStatus(s.state === 'stopped' ? t('Installed {0}', [names]) : t('Installed {0}. Restart the server to load it.', [names]));
     added.forEach((c) => srvAddRefresh(c.project_id));
     if (SRV.open === s.id && SRV.tab === 'content') renderServerBody();
   } catch (e) {
@@ -466,6 +469,7 @@ async function srvAddInstall(h) {
   srvAddRefresh(h.project_id);
 }
 
+$('#srvAddAny').onchange = () => srvAddFeed.reset();
 $('#srvAddClose').onclick = () => $('#srvAddDialog').close();
 $('#srvAddSearch').oninput = () => { clearTimeout(SADD.timer); SADD.timer = setTimeout(() => srvAddFeed.reset(), 300); };
 

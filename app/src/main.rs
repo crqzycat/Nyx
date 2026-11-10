@@ -1622,13 +1622,13 @@ async fn server_open_folder(srv: Srv<'_>, id: String, sub: Option<String>) -> Re
 }
 
 #[tauri::command]
-async fn server_content_search(srv: Srv<'_>, id: String, query: String, offset: u32) -> Result<serde_json::Value, String> {
-    srv.content_search(&id, &query, offset).await
+async fn server_content_search(srv: Srv<'_>, id: String, query: String, offset: u32, any_version: Option<bool>) -> Result<serde_json::Value, String> {
+    srv.content_search(&id, &query, offset, any_version.unwrap_or(false)).await
 }
 
 #[tauri::command]
-async fn server_content_install(srv: Srv<'_>, id: String, project_id: String) -> Result<Vec<serde_json::Value>, String> {
-    srv.content_install(&id, &project_id).await
+async fn server_content_install(srv: Srv<'_>, id: String, project_id: String, any_version: Option<bool>) -> Result<Vec<serde_json::Value>, String> {
+    srv.content_install(&id, &project_id, any_version.unwrap_or(false)).await
 }
 
 #[tauri::command]
