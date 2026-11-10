@@ -81,13 +81,13 @@ function showSettingsTab(name) {
 
 // ---------- settings search ----------
 const normQ = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-let searchTimer = null, filterQueued = false, searchInited = false;
+let setSearchTimer = null, filterQueued = false, searchInited = false;
 
 function initSettingsSearch() {
   if (searchInited) return;
   searchInited = true;
   const input = $('#setSearch');
-  input.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSettingsSearch, 80); });
+  input.addEventListener('input', () => { clearTimeout(setSearchTimer); setSearchTimer = setTimeout(runSettingsSearch, 80); });
   input.addEventListener('keydown', (e) => { if (e.key === 'Escape' && input.value) { e.preventDefault(); e.stopPropagation(); clearSettingsSearch(); } });
   // Ctrl+F in the settings jumps to the search field.
   document.addEventListener('keydown', (e) => {
@@ -159,7 +159,7 @@ function applySettingsFilter() {
 }
 
 function clearSettingsSearch(keepTab) {
-  clearTimeout(searchTimer);
+  clearTimeout(setSearchTimer);
   $('#setSearch').value = '';
   settingsSearching = false;
   $('#tab-settings').classList.remove('searching');
