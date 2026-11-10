@@ -1,35 +1,180 @@
 // The settings pages. Every control reads and writes one path in settings.json.
 
-const SET_TABS = [['account', 'Account'], ['general', 'General'], ['appearance', 'Appearance'], ['layout', 'Interface'], ['favorites', 'Favorites'], ['behavior', 'Behavior'], ['shortcuts', 'Shortcuts'], ['backup', 'Backup']];
+const SET_TABS = [['account', 'Account'], ['general', 'General'], ['layout', 'Interface'], ['library', 'Library'], ['behavior', 'Behavior'], ['shortcuts', 'Shortcuts'], ['appearance', 'Appearance'], ['favorites', 'Favorites'], ['backup', 'Backup']];
+// Sidebar groups, so the nine pages are not one long row.
+const SET_GROUPS = [['Personal', ['account']], ['App', ['general', 'layout', 'library', 'behavior', 'shortcuts']], ['Look', ['appearance']], ['Content', ['favorites']], ['Data', ['backup']]];
+const SET_ICONS = { account: '👤', general: '⚙️', layout: '🧩', library: '📚', behavior: '🎮', shortcuts: '⌨️', appearance: '🎨', favorites: '⭐', backup: '💾' };
+const SET_INFO = {
+  account: 'Sign in and manage your Minecraft accounts.',
+  general: 'Memory, Java and login defaults for new instances.',
+  layout: 'Language, sidebar and home page.',
+  library: 'How instances and search results are shown.',
+  behavior: 'What happens when the game starts, updates and confirmations.',
+  shortcuts: 'Keyboard shortcuts for quick actions.',
+  appearance: 'Themes, colors, background and fonts.',
+  favorites: 'Mods you want in every new instance.',
+  backup: 'Export, import and reset your settings.',
+};
+// Extra search words (English + German) per page and per panel, so "ram", "dark" or "sprache" find the right place.
+const SET_TAB_KW = {
+  account: 'konto', general: 'allgemein', layout: 'oberflaeche interface', library: 'bibliothek', behavior: 'verhalten',
+  shortcuts: 'kuerzel tastatur', appearance: 'aussehen design', favorites: 'favoriten', backup: 'sicherung',
+};
+const SET_PANEL_KW = {
+  'Accounts': 'login microsoft konto anmelden', 'Offline account': 'cracked name spielername',
+  'New instances': 'ram memory speicher arbeitsspeicher xmx xms mb', 'Java': 'jvm jdk runtime laufzeit', 'Advanced': 'azure client id login erweitert',
+  'Theme': 'design dunkel hell dark light system', 'Accent color': 'farbe akzent color', 'Background': 'hintergrund wallpaper bild blur gradient verlauf',
+  'Fine tuning': 'schrift schriftart font größe zoom scale skalierung radius ecken dichte animationen',
+  'Language': 'sprache deutsch english', 'Sidebar': 'seitenleiste navigation menü icons', 'Home': 'start startseite',
+  'Search results': 'suche scrollen seiten discover', 'Library': 'bibliothek instanzen sortierung gruppen ansicht',
+  'Instance page': 'instanz seite tabs layout', 'Game start': 'spielstart minimieren verstecken logs absturz crash',
+  'In the game': 'menü titelbildschirm minecraft', 'Updates': 'aktualisieren automatisch intervall', 'Confirmations': 'bestätigen fragen löschen',
+  'Keyboard shortcuts': 'kürzel tastatur hotkeys', 'Backup': 'sicherung export import', 'Reset': 'zurücksetzen standard',
+  'When you create an instance': 'favoriten neue instanz',
+};
 let settingsTab = 'account';
+let settingsSearching = false;
 
 function buildSettingsTabs() {
   if ($('#setTabs').children.length) return;
-  $('#setTabs').replaceChildren(...SET_TABS.map(([id, label]) => {
-    const b = el('button', { className: 'stab', textContent: label, onclick: () => showSettingsTab(id) });
-    b.dataset.set = id;
-    return b;
-  }));
+  const kids = [];
+  for (const [group, ids] of SET_GROUPS) {
+    kids.push(el('div', { className: 'set-grp', textContent: group }));
+    for (const id of ids) {
+      const label = SET_TABS.find(([i]) => i === id)[1];
+      const b = el('button', { className: 'stab', onclick: () => showSettingsTab(id) },
+        el('span', { className: 'ico', textContent: SET_ICONS[id] }), el('span', { textContent: label }));
+      b.dataset.set = id;
+      kids.push(b);
+    }
+  }
+  $('#setTabs').replaceChildren(...kids);
 }
 
 function onSettingsShown() {
   buildSettingsTabs();
+  initSettingsSearch();
+  if (settingsSearching) { applySettingsFilter(); return; }
   showSettingsTab(settingsTab);
 }
 
-function showSettingsTab(name) {
-  buildSettingsTabs();
-  settingsTab = name;
-  document.querySelectorAll('#setTabs .stab').forEach((b) => b.classList.toggle('active', b.dataset.set === name));
-  for (const [id] of SET_TABS) $('#set-' + id).style.display = id === name ? 'block' : 'none';
-  const build = { appearance: buildAppearance, layout: buildInterface, favorites: buildFavorites, behavior: buildBehavior, shortcuts: buildShortcuts, backup: buildBackup }[name];
+// Fills one page. Favorites is skipped while searching because it starts a Modrinth query.
+function buildSettingsTab(name) {
+  const build = { appearance: buildAppearance, layout: buildInterface, library: buildLibrarySettings, favorites: buildFavorites, behavior: buildBehavior, shortcuts: buildShortcuts, backup: buildBackup }[name];
   if (build) build($('#set-' + name));
   if (name === 'general') loadGeneral();
   if (name === 'account') showAccount();
 }
 
+function showSettingsTab(name) {
+  buildSettingsTabs();
+  initSettingsSearch();
+  if (settingsSearching) clearSettingsSearch(true);
+  settingsTab = name;
+  document.querySelectorAll('#setTabs .stab').forEach((b) => b.classList.toggle('active', b.dataset.set === name));
+  for (const [id] of SET_TABS) $('#set-' + id).style.display = id === name ? 'block' : 'none';
+  $('#setHead').style.display = '';
+  $('#setHeadTitle').textContent = tr(SET_TABS.find(([i]) => i === name)[1]);
+  $('#setHeadText').textContent = tr(SET_INFO[name]);
+  buildSettingsTab(name);
+}
+
+// ---------- settings search ----------
+const normQ = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+let searchTimer = null, filterQueued = false, searchInited = false;
+
+function initSettingsSearch() {
+  if (searchInited) return;
+  searchInited = true;
+  const input = $('#setSearch');
+  input.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSettingsSearch, 80); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Escape' && input.value) { e.preventDefault(); e.stopPropagation(); clearSettingsSearch(); } });
+  // Ctrl+F in the settings jumps to the search field.
+  document.addEventListener('keydown', (e) => {
+    if (currentTab === 'settings' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); input.focus(); input.select(); }
+  });
+  // Pages rebuild themselves after some changes (language, theme list...). Keep the filter on them.
+  new MutationObserver(() => {
+    if (!settingsSearching || filterQueued) return;
+    filterQueued = true;
+    requestAnimationFrame(() => { filterQueued = false; if (settingsSearching) applySettingsFilter(); });
+  }).observe($('#setMain'), { childList: true, subtree: true });
+}
+
+function runSettingsSearch() {
+  const q = $('#setSearch').value.trim();
+  if (!q) { clearSettingsSearch(); return; }
+  if (!settingsSearching) {
+    settingsSearching = true;
+    $('#tab-settings').classList.add('searching');
+    document.querySelectorAll('#setTabs .stab').forEach((b) => b.classList.remove('active'));
+    $('#setHead').style.display = 'none';
+    for (const [id] of SET_TABS) {
+      if (id === 'favorites') {
+        const box = $('#set-favorites');
+        FAV.feed && FAV.feed.io && FAV.feed.io.disconnect();
+        box.replaceChildren(panel('When you create an instance', selCtl('Your favorites', 'favorites.onCreate', FAV_MODES.map(([v, l]) => [v, tr(l)]), null, 'Favorites are added right after the instance is created. Only those that exist for its Minecraft version and loader are installed.')));
+      } else buildSettingsTab(id);
+    }
+  }
+  applySettingsFilter();
+}
+
+function applySettingsFilter() {
+  const words = normQ($('#setSearch').value).split(/\s+/).filter(Boolean);
+  if (!words.length) return;
+  const all = (hay) => words.every((w) => hay.includes(w));
+  let hits = 0;
+  for (const [id, label] of SET_TABS) {
+    const box = $('#set-' + id);
+    box.dataset.title = tr(label);
+    box.querySelectorAll('.sf-hide, .sf-hit').forEach((n) => n.classList.remove('sf-hide', 'sf-hit'));
+    const tabFull = all(normQ(tr(label) + ' ' + label + ' ' + SET_TAB_KW[id]));
+    let tabHits = 0;
+    const others = [];
+    for (const child of box.children) {
+      if (!child.classList.contains('panel')) { others.push(child); continue; }
+      const key = child.dataset.k || '';
+      const title = child.querySelector('h3') ? child.querySelector('h3').textContent : '';
+      const full = tabFull || all(normQ(title + ' ' + key + ' ' + (SET_PANEL_KW[key] || '')));
+      let shown = 0;
+      for (const item of child.children) {
+        if (item.tagName === 'H3') continue;
+        const ok = full || all(normQ(item.textContent));
+        item.classList.toggle('sf-hide', !ok);
+        if (ok) { shown++; if (!full) item.classList.add('sf-hit'); }
+      }
+      child.classList.toggle('sf-hide', !full && !shown);
+      if (full || shown) tabHits += Math.max(shown, 1);
+    }
+    // loose elements such as the Save button of General only belong to a page that has hits
+    others.forEach((n) => n.classList.toggle('sf-hide', !tabHits));
+    box.style.display = tabHits ? 'block' : 'none';
+    hits += tabHits;
+  }
+  $('#setNoResult').style.display = hits ? 'none' : 'flex';
+  const c = $('#setCount');
+  c.style.display = hits ? '' : 'none';
+  c.textContent = t('{0} results for "{1}"', [hits, $('#setSearch').value.trim()]);
+}
+
+function clearSettingsSearch(keepTab) {
+  clearTimeout(searchTimer);
+  $('#setSearch').value = '';
+  settingsSearching = false;
+  $('#tab-settings').classList.remove('searching');
+  $('#setNoResult').style.display = 'none';
+  $('#setCount').style.display = 'none';
+  for (const [id] of SET_TABS) {
+    const box = $('#set-' + id);
+    box.querySelectorAll('.sf-hide, .sf-hit').forEach((n) => n.classList.remove('sf-hide', 'sf-hit'));
+    delete box.dataset.title;
+  }
+  if (!keepTab) showSettingsTab(settingsTab);
+}
+
 // ---------- control helpers ----------
-const panel = (title, ...kids) => el('div', { className: 'panel' }, el('h3', { textContent: title }), ...kids);
+const panel = (title, ...kids) => { const p = el('div', { className: 'panel' }, el('h3', { textContent: title }), ...kids); p.dataset.k = title; return p; };
 const ctl = (label, input, hint) => el('div', { className: 'ctl' }, el('div', { className: 'l' }, el('span', { textContent: label }), ...(hint ? [el('small', { textContent: hint })] : [])), input);
 
 function sw(path, after) {
@@ -294,7 +439,11 @@ function buildInterface(box) {
     panel('Home',
       selCtl('Start page', 'home.startTab', startTabs.map(([v, l]) => [v, tr(l)])),
       rangeCtl('Recently played', 'home.recentCount', { min: 1, max: 20, fmt: (v) => String(v) }, () => {}),
-      orderList('home.sections', ['recent', 'updates', 'packs'], (id) => tr({ recent: 'Jump back in', updates: 'Updates', packs: 'Popular modpacks' }[id]), { after: applyHomeLayout })),
+      orderList('home.sections', ['recent', 'updates', 'packs'], (id) => tr({ recent: 'Jump back in', updates: 'Updates', packs: 'Popular modpacks' }[id]), { after: applyHomeLayout })));
+}
+
+function buildLibrarySettings(box) {
+  box.replaceChildren(
     panel('Search results',
       selCtl('Browsing lists', 'search.mode', [['infinite', 'Endless scrolling'], ['pages', 'Numbered pages']], () => { D.refresh = true; },
         'Mods, resource packs, shaders and modpacks in Discover and in the add dialogs. Endless scrolling loads more while you scroll.')),

@@ -90,15 +90,22 @@
 
     <section class="tab" id="tab-settings">
       <h2>Settings</h2>
-      <div class="subtabs" id="setTabs"></div>
+      <div class="set-layout">
+        <aside class="set-side">
+          <input id="setSearch" type="search" placeholder="Search settings…" autocomplete="off" spellcheck="false">
+          <nav class="set-nav" id="setTabs"></nav>
+        </aside>
+        <div class="set-main" id="setMain">
+      <div class="set-head" id="setHead"><h3 id="setHeadTitle"></h3><p id="setHeadText"></p></div>
+      <div class="set-count" id="setCount" style="display:none"></div>
       <div id="set-account">
-        <div class="panel" style="max-width:640px">
+        <div class="panel" data-k="Accounts">
           <h3>Accounts</h3>
           <div id="accountList"></div>
           <div class="note" id="loginNote" style="display:none"></div>
           <div><button class="primary" id="addMs">Add Microsoft account</button></div>
         </div>
-        <div class="panel" style="max-width:640px">
+        <div class="panel" data-k="Offline account">
           <h3>Offline account</h3>
           <div class="note">Plays without a Mojang login: no skin and no online servers.</div>
           <label>Player name <input id="offName" maxlength="16" placeholder="Steve"></label>
@@ -106,18 +113,18 @@
         </div>
       </div>
       <div id="set-general" style="display:none">
-        <div class="panel">
+        <div class="panel" data-k="New instances">
           <h3>New instances</h3>
           <label>Minimum memory (MB) <input type="number" id="gMin" min="256" step="256"></label>
           <label>Maximum memory (MB) <input type="number" id="gMax" min="256" step="256"></label>
         </div>
-        <div class="panel">
+        <div class="panel" data-k="Java">
           <h3>Java</h3>
           <div class="note">Leave this empty and Nyx finds or downloads the right Java for each Minecraft version.</div>
           <label>Java executable <input id="gJava" placeholder="C:\Program Files\Java\jdk-21\bin\java.exe"></label>
           <div><button id="gJavaBrowse">Browse…</button></div>
         </div>
-        <div class="panel">
+        <div class="panel" data-k="Advanced">
           <h3>Advanced</h3>
           <div class="note">Nyx brings its own Microsoft login. Only enter an ID here to use your own Azure app instead.</div>
           <div class="note" id="clientState"></div>
@@ -128,10 +135,14 @@
       </div>
       <div id="set-appearance" class="set-wrap" style="display:none"></div>
       <div id="set-layout" class="set-wrap" style="display:none"></div>
+      <div id="set-library" class="set-wrap" style="display:none"></div>
       <div id="set-favorites" class="set-wrap" style="display:none"></div>
       <div id="set-behavior" class="set-wrap" style="display:none"></div>
       <div id="set-shortcuts" class="set-wrap" style="display:none"></div>
       <div id="set-backup" class="set-wrap" style="display:none"></div>
+      <div class="m-empty" id="setNoResult" style="display:none"><div>No settings found</div><div class="note">Try another word, for example "memory", "theme" or "shortcut".</div></div>
+        </div>
+      </div>
     </section>
 
     <section class="tab" id="tab-detail">
