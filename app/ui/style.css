@@ -550,7 +550,7 @@
   .set-layout { display:flex; gap:calc(26px * var(--d)); align-items:flex-start; }
   .set-side { position:sticky; top:0; width:220px; flex:none; display:flex; flex-direction:column; gap:calc(12px * var(--d)); }
   .set-side input[type=search] { width:100%; box-sizing:border-box; }
-  .set-nav { display:flex; flex-direction:column; gap:2px; }
+  .set-nav { display:flex; flex-direction:column; align-items:stretch; gap:2px; width:100%; }
   .set-grp { font-size:calc(11px * var(--fz)); letter-spacing:.06em; text-transform:uppercase; color:var(--dim); padding:calc(12px * var(--d)) 12px 4px; }
   .set-grp:first-child { padding-top:0; }
   .set-nav .stab { display:flex; align-items:center; gap:10px; width:100%; text-align:left; padding:calc(9px * var(--d)) 12px; }
