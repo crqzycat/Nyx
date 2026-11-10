@@ -193,6 +193,7 @@ async function openServer(id) {
   SRV.tab = 'console';
   SRV.history = [];
   SRV.historyAt = -1;
+  SRV.updates = {};
   if (SRV.ip === undefined) SRV.ip = await invoke('server_local_ip').catch(() => null);
   try { Object.assign(srvById(id) || {}, await invoke('server_get', { id })); } catch (e) { setStatus(String(e), true); }
   renderServers();
@@ -223,7 +224,9 @@ function renderServerPage(root, s) {
   const body = el('div', { className: 'srv-body' });
   ui.tabs = tabs;
   ui.body = body;
-  for (const [k, label] of [['console', 'Console'], ['settings', 'Settings'], ['files', 'Files']]) {
+  const kind = srvKind(s.software);
+  const tabList = [['console', 'Console'], ...(kind ? [['content', kind === 'plugins' ? 'Plugins' : 'Mods']] : []), ['settings', 'Settings'], ['files', 'Files']];
+  for (const [k, label] of tabList) {
     const b = el('button', { className: 'm-chip' + (SRV.tab === k ? ' active' : ''), textContent: label, onclick: () => { SRV.tab = k; renderServerBody(); } });
     b.dataset.k = k;
     tabs.append(b);
@@ -286,6 +289,7 @@ function renderServerBody() {
   ui.send = ui.cmd = ui.log = null;
   const s = srvById(SRV.open);
   if (SRV.tab === 'console') renderServerConsole(ui.body, s);
+  else if (SRV.tab === 'content') renderServerContent(ui.body, s);
   else if (SRV.tab === 'settings') renderServerSettings(ui.body, s);
   else renderServerFiles(ui.body, s);
 }
@@ -340,6 +344,130 @@ async function renderServerConsole(body, s) {
   } catch (e) { setStatus(String(e), true); }
   refreshServerPage();
 }
+
+// ---------- plugins and mods (Modrinth) ----------
+
+async function renderServerContent(body, s) {
+  const kind = srvKind(s.software);
+  const plugins = kind === 'plugins';
+  const list = el('div', { className: 'list' });
+  const updBtn = el('button', { textContent: 'Check for updates' });
+  const addBtn = el('button', { className: 'primary', textContent: plugins ? '+ Add plugins' : '+ Add mods', onclick: () => openSrvAdd(s) });
+  const note = el('div', { className: 'note', textContent: plugins
+    ? 'Plugins come from Modrinth. Restart the server after installing or updating to load them.'
+    : 'Mods come from Modrinth. Restart the server after installing or updating to load them. Players need the same client mods.' });
+  body.replaceChildren(el('div', { className: 'actions' }, addBtn, updBtn), note, list);
+  const draw = (items) => {
+    if (SRV.ui.body !== body || SRV.tab !== 'content') return;
+    list.replaceChildren();
+    if (!items.length) { list.append(el('div', { className: 'm-empty', textContent: plugins ? 'No plugins yet. Add some from Modrinth.' : 'No mods yet. Add some from Modrinth.' })); return; }
+    for (const c of items) {
+      const upd = c.project_id && SRV.updates[c.project_id];
+      const sub = c.manual ? tr('Added by hand') : [c.version_number, c.file, c.dependency ? tr('needed by another project') : ''].filter(Boolean).join(' · ');
+      const btns = [];
+      if (upd) btns.push(el('button', { className: 'primary small', textContent: t('Update to {0}', [upd]), onclick: () => srvAction(async () => {
+        setStatus(t('Updating {0}…', [c.title]));
+        await invoke('server_content_install', { id: s.id, projectId: c.project_id });
+        delete SRV.updates[c.project_id];
+        setStatus(t('{0} updated', [c.title]));
+        renderServerBody();
+      }) }));
+      btns.push(el('button', { className: 'danger small', textContent: 'Remove', onclick: async () => {
+        if (s.state !== 'stopped') { setStatus('Stop the server first: its files are in use', true); return; }
+        if (!(await confirmDialog('Remove', t('Remove \"{0}\" from this server?', [c.title]), 'Remove'))) return;
+        await srvAction(async () => { await invoke('server_content_remove', { id: s.id, file: c.file }); setStatus(t('Removed \"{0}\"', [c.title])); renderServerBody(); });
+      } }));
+      list.append(el('div', { className: 'item' }, icon(c.icon_url || null),
+        el('div', { className: 'grow' }, el('div', { className: 't', textContent: c.title }), el('div', { className: 'd', textContent: sub })), ...btns));
+    }
+  };
+  updBtn.onclick = () => srvAction(async () => {
+    updBtn.disabled = true;
+    setStatus('Checking for updates…');
+    try {
+      const found = await invoke('server_content_updates', { id: s.id });
+      SRV.updates = Object.fromEntries(found.map((u) => [u.project_id, u.version_number]));
+      setStatus(found.length ? t('{0} updates available', [found.length]) : 'Everything is up to date');
+      draw(await invoke('server_content_list', { id: s.id }));
+    } finally { updBtn.disabled = false; }
+  });
+  try { draw(await invoke('server_content_list', { id: s.id })); } catch (e) { setStatus(String(e), true); }
+}
+
+const SADD = { s: null, installed: new Set(), busy: new Set(), btns: new Map(), timer: null };
+const srvAddFeed = createFeed({
+  fetchPage: (page) => invoke('server_content_search', { id: SADD.s.id, query: $('#srvAddSearch').value.trim(), offset: (page - 1) * PAGE }),
+  render: (f, from) => renderSrvAdd(from),
+});
+
+async function openSrvAdd(s) {
+  SADD.s = s;
+  SADD.btns = new Map();
+  SADD.installed = new Set();
+  const plugins = srvKind(s.software) === 'plugins';
+  $('#srvAddTitle').textContent = t(plugins ? 'Add plugins to {0}' : 'Add mods to {0}', [s.name]);
+  $('#srvAddSearch').value = '';
+  $('#srvAddDialog').showModal();
+  try { (await invoke('server_content_list', { id: s.id })).forEach((c) => c.project_id && SADD.installed.add(c.project_id)); } catch (e) { void e; }
+  srvAddFeed.reset();
+}
+
+function srvAddLabel(pid) {
+  return SADD.installed.has(pid) ? 'Installed' : SADD.busy.has(pid) ? 'Installing…' : 'Install';
+}
+
+function renderSrvAdd(from = 0) {
+  const f = srvAddFeed;
+  const box = $('#srvAddResults');
+  if (f.error && !f.hits.length) { box.replaceChildren(noteEl(f.error)); $('#srvAddPager').replaceChildren(); return; }
+  f.begin(box, from);
+  if (from === 0) SADD.btns = new Map();
+  if (f.loaded && !f.hits.length) box.append(noteEl('Nothing found.'));
+  for (const h of f.hits.slice(from)) {
+    const label = srvAddLabel(h.project_id);
+    const btn = el('button', { className: 'primary small', textContent: label, disabled: label !== 'Install' });
+    btn.onclick = () => srvAddInstall(h);
+    SADD.btns.set(h.project_id, btn);
+    box.append(el('div', { className: 'item' }, icon(h.icon_url),
+      el('div', { className: 'grow' },
+        el('div', { className: 't', textContent: h.title }),
+        el('div', { className: 'd', textContent: t('by {0} · {1} downloads', [h.author, fmtCount(h.downloads)]) }),
+        el('div', { className: 'd', textContent: h.description })),
+      btn));
+  }
+  f.finish(box, $('#srvAddPager'));
+}
+
+function srvAddRefresh(pid) {
+  const b = SADD.btns.get(pid);
+  if (!b) return;
+  const l = srvAddLabel(pid);
+  b.textContent = tr(l);
+  b.disabled = l !== 'Install';
+}
+
+async function srvAddInstall(h) {
+  const s = SADD.s;
+  if (SADD.busy.has(h.project_id)) return;
+  SADD.busy.add(h.project_id);
+  srvAddRefresh(h.project_id);
+  setStatus(t('Installing {0}…', [h.title]));
+  try {
+    const added = await invoke('server_content_install', { id: s.id, projectId: h.project_id });
+    added.forEach((c) => SADD.installed.add(c.project_id));
+    const names = added.map((c) => c.title).join(', ');
+    setStatus(s.state === 'stopped' ? t('Installed {0}', [names]) : t('Installed {0}. Restart the server to load it.', [names]));
+    added.forEach((c) => srvAddRefresh(c.project_id));
+    if (SRV.open === s.id && SRV.tab === 'content') renderServerBody();
+  } catch (e) {
+    setStatus(t('{0}: {1}', [h.title, e]), true);
+  }
+  SADD.busy.delete(h.project_id);
+  srvAddRefresh(h.project_id);
+}
+
+$('#srvAddClose').onclick = () => $('#srvAddDialog').close();
+$('#srvAddSearch').oninput = () => { clearTimeout(SADD.timer); SADD.timer = setTimeout(() => srvAddFeed.reset(), 300); };
 
 // ---------- settings ----------
 

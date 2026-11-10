@@ -591,14 +591,16 @@
   .srv-conn-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:12px; align-items:center; }
   .srv-conn-row code { font-family:Consolas, "DejaVu Sans Mono", monospace; user-select:all; color:var(--accent2); }
   .srv-body { display:flex; flex-direction:column; gap:12px; }
-  .srv-log { background:#0b0c0e; border:1px solid var(--line); border-radius:calc(12px * var(--rs)); padding:12px 14px; font-family:Consolas, "DejaVu Sans Mono", monospace; font-size:calc(12px * var(--fz)); line-height:1.5; height:340px; overflow:auto; white-space:pre-wrap; word-break:break-word; user-select:text; color:#c9d1d9; }
+  .srv-log { background:#0b0c0e; border:1px solid var(--line); border-radius:calc(12px * var(--rs)); padding:12px 14px; font-family:Consolas, "DejaVu Sans Mono", monospace; font-size:calc(12px * var(--fz)); line-height:1.5; height:clamp(320px, 52vh, 820px); overflow:auto; white-space:pre-wrap; word-break:break-word; user-select:text; color:#c9d1d9; }
   .srv-log .nyx { color:var(--accent2); }
   .srv-log .cmd { color:#7dd3fc; }
   .srv-log .warn { color:#fbbf24; }
   .srv-log .err { color:#f87171; }
   .srv-cmdrow { display:flex; gap:10px; }
   .srv-cmdrow input { flex:1; font-family:Consolas, "DejaVu Sans Mono", monospace; }
-  .srv-settings .panel { max-width:none; }
+  .srv-settings { display:flex; flex-direction:column; gap:calc(16px * var(--d)); }
+  .srv-settings .panel { max-width:none; margin:0; }
+  .srv-settings .actions { justify-content:flex-start; }
   .srv-field { display:flex; flex-direction:column; gap:6px; }
   .srv-field > span { color:var(--dim); font-size:calc(12px * var(--fz)); }
   .srv-field input[type=range] { width:100%; }
@@ -607,3 +609,6 @@
   #srvNewForm { display:flex; flex-direction:column; gap:14px; }
   #srvNewForm label { display:flex; flex-direction:column; gap:6px; }
   #srvNewMem { width:100%; }
+  #srvRoot { width:100%; max-width:1180px; margin:0 auto; }
+  #srvRoot .panel { margin:0 0 calc(14px * var(--d)); }
+  #srvRoot .srv-settings .panel { margin:0; }

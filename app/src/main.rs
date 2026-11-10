@@ -1622,6 +1622,31 @@ async fn server_open_folder(srv: Srv<'_>, id: String, sub: Option<String>) -> Re
 }
 
 #[tauri::command]
+async fn server_content_search(srv: Srv<'_>, id: String, query: String, offset: u32) -> Result<serde_json::Value, String> {
+    srv.content_search(&id, &query, offset).await
+}
+
+#[tauri::command]
+async fn server_content_install(srv: Srv<'_>, id: String, project_id: String) -> Result<Vec<serde_json::Value>, String> {
+    srv.content_install(&id, &project_id).await
+}
+
+#[tauri::command]
+async fn server_content_list(srv: Srv<'_>, id: String) -> Result<Vec<serde_json::Value>, String> {
+    srv.content_list(&id)
+}
+
+#[tauri::command]
+async fn server_content_remove(srv: Srv<'_>, id: String, file: String) -> Result<(), String> {
+    srv.content_remove(&id, &file).await
+}
+
+#[tauri::command]
+async fn server_content_updates(srv: Srv<'_>, id: String) -> Result<Vec<serde_json::Value>, String> {
+    srv.content_updates(&id).await
+}
+
+#[tauri::command]
 fn server_local_ip() -> Option<String> {
     Servers::local_ip()
 }
@@ -1769,7 +1794,12 @@ fn main() {
             server_properties,
             server_set_properties,
             server_open_folder,
-            server_local_ip
+            server_local_ip,
+            server_content_search,
+            server_content_install,
+            server_content_list,
+            server_content_remove,
+            server_content_updates
         ])
         .build(tauri::generate_context!())
         .expect("error while building Nyx")

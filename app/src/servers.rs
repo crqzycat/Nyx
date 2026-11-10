@@ -66,6 +66,60 @@ fn default_memory() -> u32 {
     2048
 }
 
+/// A plugin or mod that was installed from Modrinth (kept in `content.json` next to `server.json`).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Content {
+    pub project_id: String,
+    #[serde(default)]
+    pub slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub icon_url: String,
+    pub version_id: String,
+    #[serde(default)]
+    pub version_number: String,
+    pub file: String,
+    /// installed only because another project needs it
+    #[serde(default)]
+    pub dependency: bool,
+}
+
+/// Modrinth loaders and the folder for each server software. Vanilla has none.
+fn content_info(software: &str) -> Option<(&'static [&'static str], &'static str)> {
+    match software {
+        "paper" => Some((&["paper", "spigot", "bukkit"], "plugins")),
+        "purpur" => Some((&["purpur", "paper", "spigot", "bukkit"], "plugins")),
+        "folia" => Some((&["folia"], "plugins")),
+        "fabric" => Some((&["fabric"], "mods")),
+        _ => None,
+    }
+}
+
+fn urlenc(s: &str) -> String {
+    let mut o = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            o.push(b as char);
+        } else {
+            o.push_str(&format!("%{b:02X}"));
+        }
+    }
+    o
+}
+
+fn valid_project_id(p: &str) -> bool {
+    !p.is_empty() && p.len() <= 64 && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// A plain jar file name, never a path.
+fn valid_jar_name(n: &str) -> bool {
+    !n.is_empty()
+        && n.len() <= 150
+        && n.to_lowercase().ends_with(".jar")
+        && Path::new(n).file_name().map(|f| f == std::ffi::OsStr::new(n)).unwrap_or(false)
+        && !n.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control())
+}
+
 enum Cmd {
     Line(String),
     Kill,
@@ -89,6 +143,7 @@ pub struct Servers {
     client: reqwest::Client,
     emit: Emit,
     inner: Mutex<Inner>,
+    content_lock: tokio::sync::Mutex<()>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -117,6 +172,10 @@ fn clean_name(name: &str) -> Result<String, String> {
         return Err("The name is too long or contains invalid characters".into());
     }
     Ok(n.to_string())
+}
+
+fn srvlabel(software: &str) -> &'static str {
+    SOFTWARE.iter().find(|x| x.0 == software).map(|x| x.1).unwrap_or("this server")
 }
 
 fn net_err(e: reqwest::Error) -> String {
@@ -443,7 +502,7 @@ struct Download {
 
 impl Servers {
     pub fn new(root: PathBuf, client: reqwest::Client, emit: Emit) -> Arc<Self> {
-        Arc::new(Servers { root, client, emit, inner: Mutex::new(Inner::default()) })
+        Arc::new(Servers { root, client, emit, inner: Mutex::new(Inner::default()), content_lock: tokio::sync::Mutex::new(()) })
     }
 
     fn st(&self) -> MutexGuard<'_, Inner> {
@@ -1068,6 +1127,199 @@ impl Servers {
         write_atomic(&self.dir(id).join("data").join("eula.txt"), text.as_bytes())
     }
 
+    // ----- plugins and mods from Modrinth -----
+
+    fn read_content(&self, id: &str) -> Vec<Content> {
+        std::fs::read(self.dir(id).join("content.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    fn write_content(&self, id: &str, list: &[Content]) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(list).map_err(|e| e.to_string())?;
+        write_atomic(&self.dir(id).join("content.json"), &bytes)
+    }
+
+    fn content_dir(&self, id: &str, kind: &str) -> PathBuf {
+        self.dir(id).join("data").join(kind)
+    }
+
+    /// The newest release for this server's Minecraft version and loaders (falls back to beta/alpha builds).
+    async fn latest_version(&self, meta: &Meta, project_id: &str) -> Result<Option<Value>, String> {
+        let (loaders, _) = content_info(&meta.software).ok_or("Vanilla servers cannot use plugins or mods")?;
+        let url = format!(
+            "https://api.modrinth.com/v2/project/{}/version?loaders={}&game_versions={}",
+            urlenc(project_id),
+            urlenc(&serde_json::to_string(loaders).unwrap_or_default()),
+            urlenc(&serde_json::to_string(&[&meta.mc_version]).unwrap_or_default()),
+        );
+        let v = self.get_json(&url).await?;
+        let arr = v.as_array().cloned().unwrap_or_default();
+        Ok(arr.iter().find(|x| x["version_type"] == "release").or_else(|| arr.first()).cloned())
+    }
+
+    pub async fn content_search(&self, id: &str, query: &str, offset: u32) -> Result<Value, String> {
+        let meta = self.load(id)?;
+        let (loaders, kind) = content_info(&meta.software).ok_or("Vanilla servers cannot use plugins or mods. Create a Paper or Fabric server instead.")?;
+        let mut facets = vec![
+            json!(["project_type:mod"]),
+            json!([format!("versions:{}", meta.mc_version)]),
+            Value::Array(loaders.iter().map(|l| json!(format!("categories:{l}"))).collect()),
+        ];
+        if kind == "mods" {
+            facets.push(json!(["server_side:required", "server_side:optional"]));
+        }
+        let q = query.trim();
+        let url = format!(
+            "https://api.modrinth.com/v2/search?query={}&facets={}&limit=20&offset={}&index={}",
+            urlenc(q),
+            urlenc(&Value::Array(facets).to_string()),
+            offset.min(9900),
+            if q.is_empty() { "downloads" } else { "relevance" },
+        );
+        let v = self.get_json(&url).await?;
+        let hits: Vec<Value> = v["hits"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|h| {
+                        json!({
+                            "project_id": s(h, "project_id"), "slug": s(h, "slug"), "title": s(h, "title"),
+                            "description": s(h, "description"), "icon_url": h["icon_url"].as_str(), "downloads": h["downloads"].as_u64().unwrap_or(0),
+                            "author": s(h, "author"),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(json!({ "hits": hits, "total_hits": v["total_hits"].as_u64().unwrap_or(0) }))
+    }
+
+    /// Installs (or updates) a project together with the projects it requires. Returns what was added.
+    pub async fn content_install(&self, id: &str, project_id: &str) -> Result<Vec<Value>, String> {
+        let meta = self.load(id)?;
+        let (_, kind) = content_info(&meta.software).ok_or("Vanilla servers cannot use plugins or mods")?;
+        if !valid_project_id(project_id) {
+            return Err("Unknown project".into());
+        }
+        let _guard = self.content_lock.lock().await;
+        let dir = self.content_dir(id, kind);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let mut list = self.read_content(id);
+        let mut queue: VecDeque<(String, bool)> = VecDeque::from([(project_id.to_string(), false)]);
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut added: Vec<Value> = Vec::new();
+        while let Some((pid, is_dep)) = queue.pop_front() {
+            if !seen.insert(pid.clone()) || (is_dep && list.iter().any(|c| c.project_id == pid)) {
+                continue;
+            }
+            if seen.len() > 25 {
+                return Err("This project needs too many other projects".into());
+            }
+            let Some(ver) = self.latest_version(&meta, &pid).await? else {
+                let what = if is_dep { format!("A required project ({pid})") } else { "This project".to_string() };
+                return Err(format!("{what} has no version for {} {}", srvlabel(&meta.software), meta.mc_version));
+            };
+            for d in ver["dependencies"].as_array().cloned().unwrap_or_default() {
+                if d["dependency_type"] == "required" {
+                    if let Some(p) = d["project_id"].as_str().filter(|p| valid_project_id(p)) {
+                        queue.push_back((p.to_string(), true));
+                    }
+                }
+            }
+            let files = ver["files"].as_array().cloned().unwrap_or_default();
+            let file = files.iter().find(|f| f["primary"] == true).or_else(|| files.first()).ok_or("The version has no file")?;
+            let name = s(file, "filename");
+            let url = s(file, "url");
+            if !valid_jar_name(&name) {
+                return Err(format!("\"{name}\" is not a plugin or mod file (.jar)"));
+            }
+            if !url.starts_with("https://cdn.modrinth.com/") {
+                return Err("The download address is not from Modrinth".into());
+            }
+            let sha1 = s(&file["hashes"], "sha1");
+            self.download("", &url, &dir.join(&name), &name, None, Some(&sha1).filter(|h| !h.is_empty()).map(|h| h.as_str())).await?;
+            let info = self.get_json(&format!("https://api.modrinth.com/v2/project/{}", urlenc(&pid))).await.unwrap_or(Value::Null);
+            if let Some(pos) = list.iter().position(|c| c.project_id == pid) {
+                let old = list.remove(pos);
+                if old.file != name && valid_jar_name(&old.file) {
+                    let _ = std::fs::remove_file(dir.join(&old.file));
+                }
+            }
+            let title = Some(s(&info, "title")).filter(|t| !t.is_empty()).unwrap_or_else(|| name.clone());
+            let entry = Content {
+                project_id: pid.clone(),
+                slug: s(&info, "slug"),
+                title,
+                icon_url: s(&info, "icon_url"),
+                version_id: s(&ver, "id"),
+                version_number: s(&ver, "version_number"),
+                file: name,
+                dependency: is_dep,
+            };
+            added.push(json!(entry));
+            list.push(entry);
+            self.write_content(id, &list)?;
+        }
+        Ok(added)
+    }
+
+    /// Installed plugins/mods: the ones from Modrinth plus every other .jar in the folder.
+    pub fn content_list(&self, id: &str) -> Result<Vec<Value>, String> {
+        let meta = self.load(id)?;
+        let Some((_, kind)) = content_info(&meta.software) else { return Ok(Vec::new()) };
+        let dir = self.content_dir(id, kind);
+        let tracked = self.read_content(id);
+        let mut out: Vec<Value> = Vec::new();
+        let mut known: HashSet<String> = HashSet::new();
+        for c in &tracked {
+            if dir.join(&c.file).is_file() {
+                known.insert(c.file.clone());
+                let mut v = json!(c);
+                v["manual"] = json!(false);
+                out.push(v);
+            }
+        }
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if valid_jar_name(&name) && !known.contains(&name) {
+                    out.push(json!({ "project_id": "", "title": name.trim_end_matches(".jar"), "file": name, "version_number": "", "manual": true, "dependency": false, "icon_url": "" }));
+                }
+            }
+        }
+        out.sort_by_key(|v| s(v, "title").to_lowercase());
+        Ok(out)
+    }
+
+    pub async fn content_remove(&self, id: &str, file: &str) -> Result<(), String> {
+        let meta = self.load(id)?;
+        let (_, kind) = content_info(&meta.software).ok_or("Vanilla servers cannot use plugins or mods")?;
+        if !valid_jar_name(file) {
+            return Err("Unknown file".into());
+        }
+        if self.state_of(id) != "stopped" {
+            return Err("Stop the server first: its files are in use".into());
+        }
+        let _guard = self.content_lock.lock().await;
+        std::fs::remove_file(self.content_dir(id, kind).join(file)).map_err(|e| e.to_string())?;
+        let mut list = self.read_content(id);
+        list.retain(|c| c.file != file);
+        self.write_content(id, &list)
+    }
+
+    /// Projects from Modrinth that have a newer version for this server.
+    pub async fn content_updates(&self, id: &str) -> Result<Vec<Value>, String> {
+        let meta = self.load(id)?;
+        let mut out = Vec::new();
+        for c in self.read_content(id) {
+            if let Ok(Some(v)) = self.latest_version(&meta, &c.project_id).await {
+                if s(&v, "id") != c.version_id {
+                    out.push(json!({ "project_id": c.project_id, "title": c.title, "version_number": s(&v, "version_number") }));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     // ----- run -----
 
     pub fn start(self: &Arc<Self>, id: &str) -> Result<(), String> {
@@ -1319,6 +1571,18 @@ mod tests {
         assert!(lines.iter().any(|l| l.contains("\\u00fc")));
         prop_set(&mut lines, "pvp", "false");
         assert_eq!(lines.last().unwrap(), "pvp=false");
+    }
+
+    #[test]
+    fn content_names() {
+        assert!(valid_jar_name("LuckPerms-Bukkit-5.4.jar"));
+        assert!(!valid_jar_name("../evil.jar"));
+        assert!(!valid_jar_name("a/b.jar"));
+        assert!(!valid_jar_name("a\\b.jar"));
+        assert!(!valid_jar_name("note.txt"));
+        assert!(valid_project_id("fabric-api") && !valid_project_id("a b") && !valid_project_id(""));
+        assert_eq!(urlenc("[[\"a\"]]"), "%5B%5B%22a%22%5D%5D");
+        assert!(content_info("vanilla").is_none() && content_info("fabric").unwrap().1 == "mods");
     }
 
     #[test]
