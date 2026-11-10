@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bedrock;
 mod ui_settings;
 
 use nyx_core::{
@@ -566,6 +567,64 @@ async fn import_from_instance(
         .await
         .map_err(err)??;
     Ok(json!({ "files": st.files, "bytes": st.bytes }))
+}
+
+// ---- Bedrock Edition instances (Windows), see bedrock.rs ----
+
+#[tauri::command]
+fn bedrock_state(ui: State<'_, UiState>) -> serde_json::Value {
+    bedrock::state(&ui.paths.root)
+}
+
+#[tauri::command]
+fn bedrock_create(ui: State<'_, UiState>, name: String) -> Result<serde_json::Value, String> {
+    bedrock::create(&ui.paths.root, &name)
+}
+
+#[tauri::command]
+fn bedrock_rename(ui: State<'_, UiState>, id: String, name: String) -> Result<(), String> {
+    bedrock::rename(&ui.paths.root, &id, &name)
+}
+
+#[tauri::command]
+async fn bedrock_delete(ui: State<'_, UiState>, id: String) -> Result<(), String> {
+    let root = ui.paths.root.clone();
+    tauri::async_runtime::spawn_blocking(move || bedrock::delete(&root, &id)).await.map_err(err)?
+}
+
+#[tauri::command]
+async fn bedrock_duplicate(ui: State<'_, UiState>, id: String) -> Result<serde_json::Value, String> {
+    let root = ui.paths.root.clone();
+    tauri::async_runtime::spawn_blocking(move || bedrock::duplicate(&root, &id)).await.map_err(err)?
+}
+
+#[tauri::command]
+async fn bedrock_play(ui: State<'_, UiState>, id: String) -> Result<(), String> {
+    let root = ui.paths.root.clone();
+    tauri::async_runtime::spawn_blocking(move || bedrock::play(&root, &id)).await.map_err(err)?
+}
+
+#[tauri::command]
+async fn bedrock_restore(ui: State<'_, UiState>) -> Result<(), String> {
+    let root = ui.paths.root.clone();
+    tauri::async_runtime::spawn_blocking(move || bedrock::restore(&root)).await.map_err(err)?
+}
+
+#[tauri::command]
+async fn bedrock_details(ui: State<'_, UiState>, id: String) -> Result<serde_json::Value, String> {
+    let root = ui.paths.root.clone();
+    tauri::async_runtime::spawn_blocking(move || bedrock::details(&root, &id)).await.map_err(err)?
+}
+
+#[tauri::command]
+fn bedrock_open_folder(ui: State<'_, UiState>, id: String) -> Result<(), String> {
+    bedrock::open_folder(&ui.paths.root, &id)
+}
+
+#[tauri::command]
+async fn bedrock_import_file(ui: State<'_, UiState>, id: String, path: String) -> Result<(), String> {
+    let root = ui.paths.root.clone();
+    tauri::async_runtime::spawn_blocking(move || bedrock::import_file(&root, &id, &path)).await.map_err(err)?
 }
 
 #[tauri::command]
@@ -1500,6 +1559,16 @@ fn main() {
             duplicate_instance,
             import_preview,
             import_from_instance,
+            bedrock_state,
+            bedrock_create,
+            bedrock_rename,
+            bedrock_delete,
+            bedrock_duplicate,
+            bedrock_play,
+            bedrock_restore,
+            bedrock_details,
+            bedrock_open_folder,
+            bedrock_import_file,
             loader_versions,
             change_installation,
             get_icons,

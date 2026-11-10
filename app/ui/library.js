@@ -243,6 +243,7 @@ function renderLibraryItems() {
   for (const g of groups) grid.append(section(g, buckets.get(g.id)));
   if (loose.length || !groups.length || !filtering) grid.append(section(null, loose));
   if (L.view !== 'cards' && !groups.length) grid.append(el('button', { className: 'm-btn', style: 'margin-top:12px', textContent: '+ New instance', onclick: openNew }));
+  renderBedrockSection(grid);
 }
 
 const newCard = () => el('button', { className: 'new-card', onclick: openNew }, el('span', { textContent: '+' }), 'New instance');

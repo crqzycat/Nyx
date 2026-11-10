@@ -345,6 +345,7 @@
 <dialog id="newDialog">
   <form method="dialog" id="newForm">
     <h3>New instance</h3>
+    <label id="newEditionWrap" style="display:none">Edition <select id="newEdition"><option value="java">Java</option><option value="bedrock">Bedrock (Windows)</option></select></label>
     <label>Name <input id="newName" required maxlength="40"></label>
     <label>Minecraft version <select id="newVersion"></select></label>
     <label>Loader
@@ -439,6 +440,26 @@
     <div class="warn" id="iiWarn"></div>
     <div class="note">Files with the same name in this instance are replaced, everything else stays. A replaced settings file is kept as a .bak file next to it. Close the game of both instances first.</div>
     <div class="row"><button id="iiCancel">Cancel</button><button class="primary" id="iiGo">Import</button></div>
+  </div>
+</dialog>
+
+<dialog id="brDialog" class="wide">
+  <div class="dbody">
+    <h3 id="brTitle"></h3>
+    <div class="note" id="brInfo"></div>
+    <h4>Worlds</h4>
+    <div id="brWorlds" class="list"></div>
+    <h4>Packs</h4>
+    <div id="brPacks" class="list"></div>
+    <div class="note">Bedrock cannot be installed or switched to another version by Nyx. Each Bedrock instance has its own worlds, packs and settings. Nyx links the data folder of the instance you start. Close Minecraft Bedrock before starting another instance.</div>
+    <div class="row" style="flex-wrap:wrap">
+      <button id="brFolder">Open folder</button>
+      <button id="brImport">Import pack or world…</button>
+      <button id="brRename">Rename</button>
+      <button id="brDuplicate">Duplicate</button>
+      <button id="brDelete" class="del">Delete</button>
+      <button id="brClose" class="primary">Close</button>
+    </div>
   </div>
 </dialog>
 

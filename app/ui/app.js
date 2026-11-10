@@ -135,6 +135,7 @@ async function refresh() {
   for (const i of list) names[i.id] = i.name;
   await onInstancesLoaded(list);
   updateButtons();
+  loadBedrock();
 }
 
 function toggleGame(id) {
@@ -327,14 +328,34 @@ async function loadVersions() {
   } catch (e) { setStatus(String(e), true); }
 }
 
-function openNew() {
-  $('#newName').value = '';
-  $('#newDialog').showModal();
-  loadVersions();
+// The edition choice only shows when Bedrock is installed (Windows).
+function setNewEdition(edition) {
+  const java = edition === 'java';
+  $('#newEdition').value = edition;
+  $('#newVersion').parentElement.style.display = java ? '' : 'none';
+  $('#newLoader').parentElement.style.display = java ? '' : 'none';
+  if (java) loadVersions(); else $('#newCreate').disabled = false;
 }
+
+function openNew(edition) {
+  $('#newName').value = '';
+  const canBedrock = !!(BR.state && BR.state.supported && BR.state.found);
+  $('#newEditionWrap').style.display = canBedrock ? '' : 'none';
+  $('#newDialog').showModal();
+  setNewEdition(canBedrock && edition === 'bedrock' ? 'bedrock' : 'java');
+}
+$('#newEdition').onchange = () => setNewEdition($('#newEdition').value);
 $('#newLoader').onchange = loadVersions;
 $('#newCancel').onclick = () => $('#newDialog').close();
 $('#newForm').onsubmit = async () => {
+  if ($('#newEditionWrap').style.display !== 'none' && $('#newEdition').value === 'bedrock') {
+    try {
+      const b = await invoke('bedrock_create', { name: $('#newName').value });
+      setStatus(t('Created "{0}"', [b.name]));
+    } catch (e) { setStatus(String(e), true); }
+    loadBedrock();
+    return;
+  }
   let created = null;
   try {
     created = await invoke('create_instance', { name: $('#newName').value, mcVersion: $('#newVersion').value, loader: $('#newLoader').value });

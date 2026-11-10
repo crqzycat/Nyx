@@ -1446,7 +1446,7 @@ fn walk_stats(path: &Path, st: &mut CopyStats) {
 }
 
 /// Copies a file or a folder. Same names are replaced, everything else in the target stays. Symlinks are skipped.
-fn copy_tree(src: &Path, dst: &Path, st: &mut CopyStats) -> Result<(), String> {
+pub fn copy_tree(src: &Path, dst: &Path, st: &mut CopyStats) -> Result<(), String> {
     let meta = std::fs::symlink_metadata(src).map_err(|e| format!("{}: {e}", src.display()))?;
     if meta.file_type().is_symlink() {
         return Ok(());

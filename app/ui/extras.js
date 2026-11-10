@@ -363,3 +363,122 @@ $('#iiGo').onclick = async () => {
     if (keys.includes('mods')) loadInstalled();
   } catch (e) { setStatus(String(e), true); }
 };
+
+// ---------- Bedrock instances (Windows) ----------
+// Own section below the Java instances: the Java pages and commands know nothing about them.
+const BR = { state: null, cur: null };
+
+async function loadBedrock() {
+  try { BR.state = await invoke('bedrock_state'); } catch (e) { BR.state = null; }
+  if (currentTab === 'instances') renderLibraryItems();
+}
+
+function renderBedrockSection(grid) {
+  const st = BR.state;
+  if (!st || !st.supported || !st.instances.length) return;
+  const head = el('div', { className: 'lib-group-head', style: 'margin-top:24px' },
+    el('h3', { textContent: 'Bedrock Edition' }),
+    el('span', { className: 'count', textContent: `(${st.instances.length})` }),
+    el('span', { className: 'grow' }),
+    ...(st.restorable ? [el('button', { className: 'm-btn', textContent: 'Restore normal Bedrock', title: 'Bedrock uses its own data again. Nothing is deleted.', onclick: brRestore })] : []),
+    ...(st.found ? [el('button', { className: 'm-btn', textContent: '+ New Bedrock instance', onclick: () => openNew('bedrock') })] : []));
+  const list = el('div', { className: 'list' });
+  if (!st.found) list.append(el('p', { className: 'note', textContent: 'Minecraft Bedrock was not found. Start it once from the Microsoft Store or the Xbox app.' }));
+  if (st.problem) list.append(el('p', { className: 'warn', textContent: st.problem }));
+  for (const i of st.instances) list.append(brRow(i));
+  grid.append(head, list);
+}
+
+function brRow(i) {
+  return el('div', { className: 'item' },
+    el('div', { className: 'icon home-icon', style: coverStyle(i.name), textContent: (tr(i.name)[0] || 'B').toUpperCase() }),
+    el('div', { className: 'grow' },
+      el('div', { className: 't', textContent: i.name }),
+      el('div', { className: 'd', textContent: i.active ? t('Bedrock · in use right now') : 'Bedrock' })),
+    el('button', { className: 'm-btn', textContent: 'Details', onclick: () => brOpen(i) }),
+    el('button', { className: 'primary small', textContent: 'Play', onclick: () => brPlay(i) }));
+}
+
+async function brPlay(i) {
+  setStatus(t('{0}: Preparing…', [tr(i.name)]));
+  try {
+    await invoke('bedrock_play', { id: i.id });
+    setStatus(t('{0}: Minecraft Bedrock is starting…', [tr(i.name)]));
+  } catch (e) { setStatus(String(e), true); }
+  loadBedrock();
+}
+
+async function brRestore() {
+  try {
+    await invoke('bedrock_restore');
+    setStatus('Bedrock uses its own data again');
+  } catch (e) { setStatus(String(e), true); }
+  loadBedrock();
+}
+
+async function brOpen(i) {
+  BR.cur = i;
+  $('#brTitle').textContent = tr(i.name);
+  $('#brRename').style.display = i.default ? 'none' : '';
+  $('#brDelete').style.display = i.default ? 'none' : '';
+  $('#brDialog').showModal();
+  brFill();
+}
+
+async function brFill() {
+  const i = BR.cur;
+  const wait = () => el('p', { className: 'note', textContent: 'Looking at the files…' });
+  $('#brWorlds').replaceChildren(wait());
+  $('#brPacks').replaceChildren(wait());
+  let d;
+  try { d = await invoke('bedrock_details', { id: i.id }); } catch (e) {
+    $('#brInfo').textContent = String(e);
+    $('#brWorlds').replaceChildren();
+    $('#brPacks').replaceChildren();
+    return;
+  }
+  $('#brInfo').textContent = d.path;
+  const who = (u) => (u === 'Shared' ? t('Shared') : t('Account folder'));
+  const row = (title, sub) => el('div', { className: 'item' }, el('div', { className: 'grow' }, el('div', { className: 't', textContent: title }), el('div', { className: 'd', textContent: sub })));
+  $('#brWorlds').replaceChildren(...(d.worlds.length ? d.worlds.map((w) => row(w.name, who(w.user))) : [el('p', { className: 'note', textContent: 'No worlds yet.' })]));
+  $('#brPacks').replaceChildren(...(d.packs.length ? d.packs.map((p) => row(p.name, `${t(p.kind === 'resource' ? 'Resource pack' : 'Behavior pack')} · ${who(p.user)}`)) : [el('p', { className: 'note', textContent: 'No packs yet.' })]));
+}
+
+$('#brClose').onclick = () => $('#brDialog').close();
+$('#brFolder').onclick = () => invoke('bedrock_open_folder', { id: BR.cur.id }).catch((e) => setStatus(String(e), true));
+$('#brImport').onclick = async () => {
+  let path;
+  try { path = await window.__TAURI__.dialog.open({ multiple: false, filters: [{ name: 'Bedrock', extensions: ['mcpack', 'mcaddon', 'mcworld', 'mctemplate'] }] }); } catch (e) { setStatus(String(e), true); return; }
+  if (!path) return;
+  try {
+    await invoke('bedrock_import_file', { id: BR.cur.id, path });
+    setStatus(t('{0}: Minecraft Bedrock opens and imports the file…', [tr(BR.cur.name)]));
+  } catch (e) { setStatus(String(e), true); }
+  loadBedrock();
+};
+$('#brRename').onclick = async () => {
+  const name = await promptDialog('Rename instance', BR.cur.name);
+  if (!name) return;
+  try {
+    await invoke('bedrock_rename', { id: BR.cur.id, name });
+    BR.cur.name = name;
+    $('#brTitle').textContent = name;
+  } catch (e) { setStatus(String(e), true); }
+  loadBedrock();
+};
+$('#brDuplicate').onclick = async () => {
+  setStatus(t('Copying {0}… this can take a while', [tr(BR.cur.name)]));
+  try {
+    const c = await invoke('bedrock_duplicate', { id: BR.cur.id });
+    setStatus(t('Created "{0}"', [c.name]));
+  } catch (e) { setStatus(String(e), true); }
+  loadBedrock();
+};
+$('#brDelete').onclick = async () => {
+  if (!(await confirmDialog(t('Delete "{0}"?', [BR.cur.name]), 'Worlds and packs of this instance will be lost.', 'Delete', 'delete'))) return;
+  try {
+    await invoke('bedrock_delete', { id: BR.cur.id });
+    $('#brDialog').close();
+  } catch (e) { setStatus(String(e), true); }
+  loadBedrock();
+};
