@@ -77,6 +77,10 @@
       <div id="skinsBox" class="set-wrap"></div>
     </section>
 
+    <section class="tab" id="tab-servers">
+      <div id="srvRoot"></div>
+    </section>
+
     <section class="tab" id="tab-stats">
       <div class="tab-head"><h2>Statistics</h2>
         <div class="actions"><select id="stInst"></select><select id="stRange"><option value="4">Last 4 weeks</option><option value="12" selected>Last 12 weeks</option><option value="26">Last 26 weeks</option></select></div>
@@ -353,6 +357,22 @@
   </main>
 </div>
 
+<dialog id="srvNewDialog">
+  <form method="dialog" id="srvNewForm">
+    <h3>New server</h3>
+    <label>Name <input id="srvNewName" required maxlength="40" placeholder="My server" autocomplete="off"></label>
+    <label>Server software <select id="srvNewSoft"></select></label>
+    <div class="note" id="srvNewDesc"></div>
+    <label>Minecraft version <select id="srvNewVer"></select></label>
+    <label>Memory <span id="srvNewMemV"></span> <input type="range" id="srvNewMem" min="1024" max="8192" step="256" value="2048"></label>
+    <div class="note" id="srvNewErr" style="color:var(--danger)"></div>
+    <div class="row">
+      <button type="button" id="srvNewCancel">Cancel</button>
+      <button class="primary" id="srvNewCreate">Create server</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="newDialog">
   <form method="dialog" id="newForm">
     <h3>New instance</h3>
@@ -537,6 +557,7 @@
 <script src="favorites.js"></script>
 <script src="settingsui.js"></script>
 <script src="extras.js"></script>
+<script src="servers.js"></script>
 <script src="boot.js"></script>
 </body>
 </html>

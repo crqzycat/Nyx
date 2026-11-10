@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bedrock;
+mod servers;
 mod ui_settings;
 
 use nyx_core::{
@@ -19,6 +20,8 @@ use nyx_core::{
     skins,
 };
 use serde_json::json;
+use servers::Servers;
+use std::sync::Arc;
 use std::collections::{HashMap, HashSet};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
@@ -772,7 +775,8 @@ async fn save_client_id(state: State<'_, AppState>, client_id: String) -> Result
 /// Opens the Microsoft login page in the browser. Only Microsoft addresses are allowed.
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    const ALLOWED: [&str; 4] = [
+    const ALLOWED: [&str; 5] = [
+        "https://www.minecraft.net/",
         "https://modrinth.com/",
         "https://www.microsoft.com/",
         "https://microsoft.com/",
@@ -1498,6 +1502,130 @@ fn cape_export(ui: State<'_, UiState>, id: String, path: String) -> Result<(), S
     ui_settings::write_atomic(p, &bytes)
 }
 
+// ---------------------------------------------------------------------------------------------
+// local servers (see servers.rs)
+// ---------------------------------------------------------------------------------------------
+
+type Srv<'a> = State<'a, Arc<Servers>>;
+
+#[tauri::command]
+fn server_software() -> serde_json::Value {
+    Servers::software()
+}
+
+#[tauri::command]
+async fn server_versions(srv: Srv<'_>, software: String) -> Result<Vec<String>, String> {
+    srv.versions(&software).await
+}
+
+#[tauri::command]
+async fn server_list(srv: Srv<'_>) -> Result<Vec<serde_json::Value>, String> {
+    Ok(srv.list())
+}
+
+#[tauri::command]
+async fn server_get(srv: Srv<'_>, id: String) -> Result<serde_json::Value, String> {
+    srv.get(&id)
+}
+
+#[tauri::command]
+async fn server_create(srv: Srv<'_>, name: String, software: String, mc_version: String, memory_mb: u32) -> Result<serde_json::Value, String> {
+    let srv = srv.inner().clone();
+    srv.create(&name, &software, &mc_version, memory_mb).await
+}
+
+#[tauri::command]
+async fn server_change_version(srv: Srv<'_>, id: String, mc_version: String) -> Result<serde_json::Value, String> {
+    let srv = srv.inner().clone();
+    srv.change_version(&id, &mc_version).await
+}
+
+#[tauri::command]
+async fn server_update(
+    srv: Srv<'_>,
+    id: String,
+    name: Option<String>,
+    memory_mb: Option<u32>,
+    java_path: Option<String>,
+    extra_args: Option<String>,
+) -> Result<serde_json::Value, String> {
+    srv.update(&id, name, memory_mb, java_path, extra_args)
+}
+
+#[tauri::command]
+async fn server_delete(srv: Srv<'_>, id: String) -> Result<(), String> {
+    srv.delete(&id)
+}
+
+#[tauri::command]
+async fn server_start(srv: Srv<'_>, id: String) -> Result<(), String> {
+    let srv = srv.inner().clone();
+    srv.start(&id)
+}
+
+#[tauri::command]
+async fn server_stop(srv: Srv<'_>, id: String) -> Result<(), String> {
+    let srv = srv.inner().clone();
+    srv.stop(&id)
+}
+
+#[tauri::command]
+async fn server_kill(srv: Srv<'_>, id: String) -> Result<(), String> {
+    srv.kill(&id)
+}
+
+#[tauri::command]
+async fn server_command(srv: Srv<'_>, id: String, line: String) -> Result<(), String> {
+    srv.send(&id, &line)
+}
+
+#[tauri::command]
+async fn server_console(srv: Srv<'_>, id: String) -> Result<Vec<String>, String> {
+    Ok(srv.console(&id))
+}
+
+#[tauri::command]
+async fn server_eula(srv: Srv<'_>, id: String, accept: bool) -> Result<(), String> {
+    srv.set_eula(&id, accept)
+}
+
+#[tauri::command]
+async fn server_properties(srv: Srv<'_>, id: String) -> Result<serde_json::Value, String> {
+    srv.get_properties(&id)
+}
+
+#[tauri::command]
+async fn server_set_properties(srv: Srv<'_>, id: String, values: HashMap<String, String>) -> Result<(), String> {
+    srv.set_properties(&id, values.into_iter().collect())
+}
+
+#[tauri::command]
+async fn server_open_folder(srv: Srv<'_>, id: String, sub: Option<String>) -> Result<(), String> {
+    let mut dir = srv.data_dir(&id)?;
+    // only the folders the page offers, never a free path
+    if let Some(sub) = sub.as_deref().filter(|s| !s.is_empty()) {
+        if !["plugins", "mods", "world", "logs"].contains(&sub) {
+            return Err("Unknown folder".into());
+        }
+        dir = dir.join(sub);
+    }
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let opener = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener).arg(&dir).spawn().map_err(err)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn server_local_ip() -> Option<String> {
+    Servers::local_ip()
+}
+
 fn main() {
     let state = AppState {
         dirs: Dirs::default_root().expect("could not find the home directory"),
@@ -1514,6 +1642,14 @@ fn main() {
         .setup(|app| {
             let root = app.path().app_config_dir().map_err(|e| e.to_string())?;
             app.manage(UiState { paths: ui_settings::Paths::new(root), write_lock: std::sync::Mutex::new(()) });
+            // local servers live in the local (not the roaming) app data folder: worlds can get big
+            let servers_root = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
+            let handle = app.handle().clone();
+            let emit: servers::Emit = Arc::new(move |event, payload| {
+                let _ = handle.emit(event, payload);
+            });
+            let client = app.state::<AppState>().client.clone();
+            app.manage(Servers::new(servers_root, client, emit));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1615,8 +1751,35 @@ fn main() {
             cape_add_data,
             cape_remove,
             cape_rename,
-            cape_export
+            cape_export,
+            server_software,
+            server_versions,
+            server_list,
+            server_get,
+            server_create,
+            server_change_version,
+            server_update,
+            server_delete,
+            server_start,
+            server_stop,
+            server_kill,
+            server_command,
+            server_console,
+            server_eula,
+            server_properties,
+            server_set_properties,
+            server_open_folder,
+            server_local_ip
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Nyx");
+        .build(tauri::generate_context!())
+        .expect("error while building Nyx")
+        .run(|app, event| {
+            // running servers save their world and stop before Nyx is gone
+            if let tauri::RunEvent::Exit = event {
+                if let Some(srv) = app.try_state::<Arc<Servers>>() {
+                    let srv = srv.inner().clone();
+                    tauri::async_runtime::block_on(srv.shutdown_all(std::time::Duration::from_secs(30)));
+                }
+            }
+        });
 }

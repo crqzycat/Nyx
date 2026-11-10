@@ -15,7 +15,7 @@ const DEFAULT_SETTINGS = {
   },
   library: { view: 'cards', cardSize: 220, cardFields: ['playtime', 'loader', 'version'], sortBy: 'lastPlayed', favoritesFirst: true, groups: [], order: [], tagFilter: '', showToolbar: false },
   sidebar: {
-    items: [{ id: 'home', visible: true }, { id: 'instances', visible: true }, { id: 'discover', visible: true }, { id: 'skins', visible: true }, { id: 'stats', visible: true }, { id: 'settings', visible: true }],
+    items: [{ id: 'home', visible: true }, { id: 'instances', visible: true }, { id: 'discover', visible: true }, { id: 'skins', visible: true }, { id: 'stats', visible: true }, { id: 'servers', visible: true }, { id: 'settings', visible: true }],
     iconsOnly: true, pinnedInstances: [],
   },
   home: { sections: [{ id: 'recent', visible: true }, { id: 'updates', visible: true }, { id: 'packs', visible: true }], recentCount: 5, startTab: 'home' },

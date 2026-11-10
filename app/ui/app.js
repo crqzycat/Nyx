@@ -28,6 +28,7 @@ function showTab(name) {
   if (name === 'discover') { initDiscover(); if (D.refresh) { D.refresh = false; discoverSearch(); } }
   if (name === 'stats') loadStats();
   if (name === 'skins') loadSkins();
+  if (name === 'servers') loadServers();
   if (name === 'settings') onSettingsShown();
   document.querySelectorAll('.tab').forEach((tab) => tab.classList.toggle('active', tab.id === 'tab-' + name));
   markNav();

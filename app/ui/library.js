@@ -46,6 +46,7 @@ const NAV = {
   discover: { label: 'Discover', icon: 'M12 3a9 9 0 100 18 9 9 0 000-18zM15.5 8.5l-2 5-5 2 2-5z' },
   skins: { label: 'Skins', icon: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0' },
   stats: { label: 'Statistics', icon: 'M5 20V10M12 20V4M19 20v-7' },
+  servers: { label: 'Servers', icon: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01M12 7h4M12 17h4' },
   settings: { label: 'Settings', icon: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4a2 2 0 100 4 2 2 0 000-4zM10 10a2 2 0 100 4 2 2 0 000-4zM18 16a2 2 0 100 4 2 2 0 000-4z' },
 };
 const NAV_IDS = Object.keys(NAV);

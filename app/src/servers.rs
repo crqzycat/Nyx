@@ -1,0 +1,1331 @@
+//! Local Minecraft servers: Nyx downloads the server software, finds or installs a matching Java and runs the server
+//! as a normal process on this PC.
+//!
+//! Layout (below the folder the app passes in, `<root>`):
+//!   * `<root>/servers/<id>/server.json`   what Nyx knows about the server (name, software, version, memory, ...)
+//!   * `<root>/servers/<id>/data/`         the real server folder (server.jar, world, plugins, server.properties, ...)
+//!   * `<root>/runtimes/java-<major>/`     Java runtimes that Nyx downloaded itself (Eclipse Temurin)
+//!
+//! This file does not depend on Tauri: events go through the `Emit` callback.
+//! Events: `server-status` {id, state, players, ...}, `server-log` {id, line}, `server-progress` {id, done, total, label}.
+//! States: stopped, installing, preparing (getting Java), starting, running, stopping.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha1::Sha1;
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc;
+
+pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+const UA: &str = concat!("Nyx-Launcher/", env!("CARGO_PKG_VERSION"), " (Minecraft launcher, local server hosting)");
+const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+const LOG_LINES: usize = 2000;
+
+/// id, label, description, what it runs
+pub const SOFTWARE: &[(&str, &str, &str, &str)] = &[
+    ("paper", "Paper", "Fast and stable, runs Bukkit/Spigot plugins. The best choice for most servers.", "plugins"),
+    ("purpur", "Purpur", "A Paper fork with many extra settings and features.", "plugins"),
+    ("folia", "Folia", "A Paper fork for very large servers. Many plugins do not work with it.", "plugins"),
+    ("fabric", "Fabric", "A light mod loader. Put Fabric mods into the mods folder.", "mods"),
+    ("vanilla", "Vanilla", "The official server from Mojang, without plugins or mods.", ""),
+];
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Meta {
+    pub id: String,
+    pub name: String,
+    pub software: String,
+    pub mc_version: String,
+    /// Paper/Purpur/Folia build number or the Fabric loader version
+    #[serde(default)]
+    pub build: String,
+    #[serde(default = "default_memory")]
+    pub memory_mb: u32,
+    /// empty = choose automatically
+    #[serde(default)]
+    pub java_path: String,
+    /// extra JVM options, e.g. `-XX:+UseG1GC`
+    #[serde(default)]
+    pub extra_args: String,
+    #[serde(default)]
+    pub java_major: u32,
+    #[serde(default)]
+    pub created: u64,
+    #[serde(default)]
+    pub last_started: u64,
+}
+
+fn default_memory() -> u32 {
+    2048
+}
+
+enum Cmd {
+    Line(String),
+    Kill,
+}
+
+struct Run {
+    tx: mpsc::UnboundedSender<Cmd>,
+}
+
+#[derive(Default)]
+struct Inner {
+    /// every server that is not stopped
+    state: HashMap<String, String>,
+    run: HashMap<String, Run>,
+    players: HashMap<String, Vec<String>>,
+    logs: HashMap<String, VecDeque<String>>,
+}
+
+pub struct Servers {
+    root: PathBuf,
+    client: reqwest::Client,
+    emit: Emit,
+    inner: Mutex<Inner>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// small helpers
+// ---------------------------------------------------------------------------------------------
+
+fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn new_id() -> String {
+    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("s{n:x}")
+}
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 40 && id.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+fn clean_name(name: &str) -> Result<String, String> {
+    let n = name.trim();
+    if n.is_empty() {
+        return Err("Enter a name for the server".into());
+    }
+    if n.chars().count() > 40 || n.chars().any(|c| c.is_control()) {
+        return Err("The name is too long or contains invalid characters".into());
+    }
+    Ok(n.to_string())
+}
+
+fn net_err(e: reqwest::Error) -> String {
+    let msg = format!("{e}");
+    if e.is_connect() || e.is_timeout() || msg.contains("dns error") || msg.contains("error sending request") {
+        format!("{msg}\nNo internet connection?")
+    } else {
+        msg
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        e.to_string()
+    })
+}
+
+fn s(v: &Value, key: &str) -> String {
+    v[key].as_str().unwrap_or_default().to_string()
+}
+
+/// `1.21.10` > `1.21.9` > `1.8`; anything that is not made of numbers and dots is not a release.
+fn is_release(v: &str) -> bool {
+    !v.is_empty() && v.split('.').all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn cmp_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    let pa: Vec<u64> = a.split('.').map(|p| p.parse().unwrap_or(0)).collect();
+    let pb: Vec<u64> = b.split('.').map(|p| p.parse().unwrap_or(0)).collect();
+    pa.cmp(&pb)
+}
+
+fn strip_ansi(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                while let Some(&n) = chars.peek() {
+                    chars.next();
+                    if n.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The Java major version Minecraft needs, if the version JSON of Mojang cannot be read.
+fn java_for_version(v: &str) -> u32 {
+    let parts: Vec<u32> = v.split('.').map(|p| p.parse().unwrap_or(0)).collect();
+    let (a, b, c) = (parts.first().copied().unwrap_or(1), parts.get(1).copied().unwrap_or(0), parts.get(2).copied().unwrap_or(0));
+    if a >= 26 {
+        25
+    } else if b >= 21 || (b == 20 && c >= 5) {
+        21
+    } else if b >= 17 {
+        17
+    } else {
+        8
+    }
+}
+
+/// Adoptium offers runtimes for these versions.
+fn runtime_major(required: u32) -> u32 {
+    match required {
+        0..=8 => 8,
+        9..=17 => 17,
+        18..=21 => 21,
+        n => n,
+    }
+}
+
+fn java_acceptable(found: u32, required: u32) -> bool {
+    found == required || (required >= 17 && found >= required && found <= required.max(21) + 4)
+}
+
+fn java_name() -> &'static str {
+    if cfg!(windows) {
+        "java.exe"
+    } else {
+        "java"
+    }
+}
+
+fn find_java_in(dir: &Path, depth: u32) -> Option<PathBuf> {
+    let direct = dir.join("bin").join(java_name());
+    if direct.is_file() {
+        return Some(direct);
+    }
+    if depth == 0 {
+        return None;
+    }
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            if let Some(j) = find_java_in(&p, depth - 1) {
+                return Some(j);
+            }
+        }
+    }
+    None
+}
+
+/// Runs `java -version` and reads the major version (`1.8.0_392` -> 8, `21.0.2` -> 21).
+async fn java_major(path: &Path) -> Option<u32> {
+    let mut c = tokio::process::Command::new(path);
+    c.arg("-version").stdin(std::process::Stdio::null()).kill_on_drop(true);
+    #[cfg(windows)]
+    c.creation_flags(0x0800_0000);
+    let out = tokio::time::timeout(Duration::from_secs(15), c.output()).await.ok()?.ok()?;
+    let text = String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
+    let start = text.find('"')? + 1;
+    let ver = &text[start..start + text[start..].find('"')?];
+    let mut it = ver.split(|c: char| !c.is_ascii_digit());
+    let first: u32 = it.next()?.parse().ok()?;
+    if first == 1 {
+        it.next()?.parse().ok()
+    } else {
+        Some(first)
+    }
+}
+
+fn system_java_candidates() -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    if let Some(home) = std::env::var_os("JAVA_HOME") {
+        out.push(PathBuf::from(home).join("bin").join(java_name()));
+    }
+    out.push(PathBuf::from(java_name())); // found through PATH
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if cfg!(windows) {
+        for var in ["ProgramFiles", "ProgramW6432"] {
+            if let Some(pf) = std::env::var_os(var) {
+                for vendor in ["Java", "Eclipse Adoptium", "Microsoft", "Zulu", "Amazon Corretto", "BellSoft", "Semeru"] {
+                    roots.push(PathBuf::from(&pf).join(vendor));
+                }
+            }
+        }
+    } else {
+        roots.push(PathBuf::from("/usr/lib/jvm"));
+        roots.push(PathBuf::from("/Library/Java/JavaVirtualMachines"));
+    }
+    for r in roots {
+        if let Ok(rd) = std::fs::read_dir(&r) {
+            for e in rd.flatten() {
+                if let Some(j) = find_java_in(&e.path(), 2) {
+                    out.push(j);
+                }
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    out.retain(|p| seen.insert(p.clone()));
+    out
+}
+
+fn port_free(port: u16) -> bool {
+    std::net::TcpListener::bind(("0.0.0.0", port)).is_ok()
+}
+
+fn safe_relative(path: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for c in path.components().skip(1) {
+        match c {
+            Component::Normal(n) => out.push(n),
+            Component::CurDir => {}
+            _ => return None,
+        }
+    }
+    if out.as_os_str().is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// Unpacks a Temurin archive and drops the top folder (`jdk-21.0.2+13-jre/...`).
+fn extract_runtime(archive: &Path, dest: &Path) -> Result<(), String> {
+    let _ = std::fs::remove_dir_all(dest);
+    std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+    let name = archive.to_string_lossy().to_lowercase();
+    if name.ends_with(".zip") {
+        let f = std::fs::File::open(archive).map_err(|e| e.to_string())?;
+        let mut zip = zip::ZipArchive::new(f).map_err(|e| e.to_string())?;
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+            let Some(inner) = entry.enclosed_name() else { continue };
+            let Some(rel) = safe_relative(&inner) else { continue };
+            let target = dest.join(rel);
+            if entry.is_dir() {
+                std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+            } else {
+                if let Some(p) = target.parent() {
+                    std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+                }
+                let mut out = std::fs::File::create(&target).map_err(|e| e.to_string())?;
+                std::io::copy(&mut entry, &mut out).map_err(|e| e.to_string())?;
+            }
+        }
+    } else {
+        let f = std::fs::File::open(archive).map_err(|e| e.to_string())?;
+        let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(f));
+        for entry in tar.entries().map_err(|e| e.to_string())? {
+            let mut entry = entry.map_err(|e| e.to_string())?;
+            let path = entry.path().map_err(|e| e.to_string())?.into_owned();
+            let Some(rel) = safe_relative(&path) else { continue };
+            let target = dest.join(rel);
+            if let Some(p) = target.parent() {
+                std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+            }
+            entry.unpack(&target).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// server.properties
+// ---------------------------------------------------------------------------------------------
+
+fn prop_escape(v: &str) -> String {
+    let mut out = String::new();
+    for c in v.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            c if c.is_ascii() && !c.is_control() => out.push(c),
+            c => {
+                let mut b = [0u16; 2];
+                for u in c.encode_utf16(&mut b) {
+                    out.push_str(&format!("\\u{:04x}", u));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn prop_unescape(v: &str) -> String {
+    let mut units: Vec<u16> = Vec::new();
+    let mut chars = v.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            let mut b = [0u16; 2];
+            units.extend_from_slice(c.encode_utf16(&mut b));
+            continue;
+        }
+        match chars.next() {
+            Some('u') => {
+                let hex: String = (0..4).filter_map(|_| chars.next()).collect();
+                if let Ok(u) = u16::from_str_radix(&hex, 16) {
+                    units.push(u);
+                }
+            }
+            Some('n') => units.push(b'\n' as u16),
+            Some(o) => {
+                let mut b = [0u16; 2];
+                units.extend_from_slice(o.encode_utf16(&mut b));
+            }
+            None => {}
+        }
+    }
+    String::from_utf16_lossy(&units)
+}
+
+fn prop_line_key(line: &str) -> Option<&str> {
+    let t = line.trim_start();
+    if t.is_empty() || t.starts_with('#') || t.starts_with('!') {
+        return None;
+    }
+    let end = t.find(['=', ':']).unwrap_or(t.len());
+    Some(t[..end].trim())
+}
+
+fn prop_get(lines: &[String], key: &str) -> Option<String> {
+    lines.iter().rev().find_map(|l| {
+        if prop_line_key(l) == Some(key) {
+            let t = l.trim_start();
+            let idx = t.find(['=', ':'])?;
+            Some(prop_unescape(t[idx + 1..].trim_start()))
+        } else {
+            None
+        }
+    })
+}
+
+fn prop_set(lines: &mut Vec<String>, key: &str, value: &str) {
+    let new = format!("{key}={}", prop_escape(value));
+    if let Some(l) = lines.iter_mut().find(|l| prop_line_key(l) == Some(key)) {
+        *l = new;
+    } else {
+        lines.push(new);
+    }
+}
+
+fn valid_prop_key(k: &str) -> bool {
+    !k.is_empty() && k.len() <= 60 && k.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
+}
+
+// ---------------------------------------------------------------------------------------------
+// the service
+// ---------------------------------------------------------------------------------------------
+
+struct Download {
+    url: String,
+    sha256: Option<String>,
+    sha1: Option<String>,
+    build: String,
+}
+
+impl Servers {
+    pub fn new(root: PathBuf, client: reqwest::Client, emit: Emit) -> Arc<Self> {
+        Arc::new(Servers { root, client, emit, inner: Mutex::new(Inner::default()) })
+    }
+
+    fn st(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn servers_dir(&self) -> PathBuf {
+        self.root.join("servers")
+    }
+
+    fn dir(&self, id: &str) -> PathBuf {
+        self.servers_dir().join(id)
+    }
+
+    pub fn data_dir(&self, id: &str) -> Result<PathBuf, String> {
+        if !valid_id(id) {
+            return Err("Unknown server".into());
+        }
+        Ok(self.dir(id).join("data"))
+    }
+
+    fn load(&self, id: &str) -> Result<Meta, String> {
+        if !valid_id(id) {
+            return Err("Unknown server".into());
+        }
+        let bytes = std::fs::read(self.dir(id).join("server.json")).map_err(|_| "Unknown server".to_string())?;
+        serde_json::from_slice(&bytes).map_err(|e| format!("server.json is damaged: {e}"))
+    }
+
+    fn save(&self, m: &Meta) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(m).map_err(|e| e.to_string())?;
+        write_atomic(&self.dir(&m.id).join("server.json"), &bytes)
+    }
+
+    // ----- state and events -----
+
+    fn state_of(&self, id: &str) -> String {
+        self.st().state.get(id).cloned().unwrap_or_else(|| "stopped".into())
+    }
+
+    fn emit_status(&self, id: &str, extra: Value) {
+        let (state, players) = {
+            let g = self.st();
+            (g.state.get(id).cloned().unwrap_or_else(|| "stopped".into()), g.players.get(id).cloned().unwrap_or_default())
+        };
+        let mut v = json!({ "id": id, "state": state, "players": players });
+        if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+            for (k, val) in e {
+                o.insert(k.clone(), val.clone());
+            }
+        }
+        (self.emit)("server-status", v);
+    }
+
+    fn begin(&self, id: &str, state: &str) -> Result<(), String> {
+        {
+            let mut g = self.st();
+            if let Some(cur) = g.state.get(id) {
+                return Err(format!("This server is busy ({cur})"));
+            }
+            g.state.insert(id.to_string(), state.to_string());
+        }
+        self.emit_status(id, json!({}));
+        Ok(())
+    }
+
+    fn set_state(&self, id: &str, state: &str) {
+        self.st().state.insert(id.to_string(), state.to_string());
+        self.emit_status(id, json!({}));
+    }
+
+    fn clear(&self, id: &str) {
+        let mut g = self.st();
+        g.state.remove(id);
+        g.run.remove(id);
+        g.players.remove(id);
+    }
+
+    fn log(&self, id: &str, line: &str) {
+        {
+            let mut g = self.st();
+            let buf = g.logs.entry(id.to_string()).or_default();
+            buf.push_back(line.to_string());
+            while buf.len() > LOG_LINES {
+                buf.pop_front();
+            }
+        }
+        (self.emit)("server-log", json!({ "id": id, "line": line }));
+    }
+
+    fn progress(&self, id: &str, done: u64, total: u64, label: &str) {
+        (self.emit)("server-progress", json!({ "id": id, "done": done, "total": total, "label": label }));
+    }
+
+    fn on_line(&self, id: &str, raw: &str) {
+        let line = strip_ansi(raw.trim_end_matches(['\r', '\n']));
+        if line.trim().is_empty() {
+            return;
+        }
+        self.log(id, &line);
+        if line.contains("Done (") && line.contains("For help, type") && self.state_of(id) == "starting" {
+            self.set_state(id, "running");
+        }
+        // "[12:00:00 INFO]: Steve joined the game" / "... left the game"
+        if let Some(pos) = line.find("]: ") {
+            let msg = line[pos + 3..].trim();
+            let changed = if let Some(name) = msg.strip_suffix(" joined the game") {
+                let name = name.trim();
+                if !name.is_empty() && !name.contains(' ') && !name.starts_with('<') {
+                    let mut g = self.st();
+                    let list = g.players.entry(id.to_string()).or_default();
+                    if !list.iter().any(|p| p == name) {
+                        list.push(name.to_string());
+                    }
+                    true
+                } else {
+                    false
+                }
+            } else if let Some(name) = msg.strip_suffix(" left the game") {
+                let name = name.trim();
+                let mut g = self.st();
+                if let Some(list) = g.players.get_mut(id) {
+                    list.retain(|p| p != name);
+                }
+                true
+            } else {
+                false
+            };
+            if changed {
+                self.emit_status(id, json!({}));
+            }
+        }
+    }
+
+    // ----- network -----
+
+    async fn get_bytes(&self, url: &str) -> Result<Vec<u8>, String> {
+        let r = self.client.get(url).header("User-Agent", UA).send().await.map_err(net_err)?;
+        let status = r.status();
+        if !status.is_success() {
+            let host = url.split('/').nth(2).unwrap_or(url);
+            return Err(format!("{host} answered with HTTP {}", status.as_u16()));
+        }
+        Ok(r.bytes().await.map_err(net_err)?.to_vec())
+    }
+
+    async fn get_json(&self, url: &str) -> Result<Value, String> {
+        let b = self.get_bytes(url).await?;
+        serde_json::from_slice(&b).map_err(|e| format!("Unexpected answer from {url}: {e}"))
+    }
+
+    async fn download(
+        &self,
+        id: &str,
+        url: &str,
+        dest: &Path,
+        label: &str,
+        sha256: Option<&str>,
+        sha1: Option<&str>,
+    ) -> Result<(), String> {
+        if let Some(p) = dest.parent() {
+            std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+        }
+        let part = dest.with_extension("part");
+        let mut resp = self.client.get(url).header("User-Agent", UA).send().await.map_err(net_err)?;
+        if !resp.status().is_success() {
+            let host = url.split('/').nth(2).unwrap_or(url);
+            return Err(format!("{host} answered with HTTP {}", resp.status().as_u16()));
+        }
+        let total = resp.content_length().unwrap_or(0);
+        let mut file = tokio::fs::File::create(&part).await.map_err(|e| e.to_string())?;
+        let (mut h256, mut h1) = (Sha256::new(), Sha1::new());
+        let mut done = 0u64;
+        let mut last = std::time::Instant::now();
+        let result: Result<(), String> = async {
+            while let Some(chunk) = resp.chunk().await.map_err(net_err)? {
+                h256.update(&chunk);
+                h1.update(&chunk);
+                file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+                done += chunk.len() as u64;
+                if last.elapsed() >= Duration::from_millis(120) {
+                    self.progress(id, done, total, label);
+                    last = std::time::Instant::now();
+                }
+            }
+            file.flush().await.map_err(|e| e.to_string())?;
+            Ok(())
+        }
+        .await;
+        drop(file);
+        if let Err(e) = result {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
+        if let Some(want) = sha256 {
+            if !hex(&h256.finalize()).eq_ignore_ascii_case(want) {
+                let _ = std::fs::remove_file(&part);
+                return Err("The downloaded file is damaged (checksum does not match). Try again.".into());
+            }
+        } else if let Some(want) = sha1 {
+            if !hex(&h1.finalize()).eq_ignore_ascii_case(want) {
+                let _ = std::fs::remove_file(&part);
+                return Err("The downloaded file is damaged (checksum does not match). Try again.".into());
+            }
+        }
+        if dest.exists() {
+            let _ = std::fs::remove_file(dest);
+        }
+        std::fs::rename(&part, dest).map_err(|e| e.to_string())?;
+        self.progress(id, done, total.max(done), label);
+        Ok(())
+    }
+
+    // ----- versions and downloads -----
+
+    pub fn software() -> Value {
+        Value::Array(SOFTWARE.iter().map(|(id, label, desc, kind)| json!({ "id": id, "label": label, "description": desc, "kind": kind })).collect())
+    }
+
+    pub async fn versions(&self, software: &str) -> Result<Vec<String>, String> {
+        match software {
+            "vanilla" => {
+                let m = self.get_json(MANIFEST).await?;
+                Ok(m["versions"]
+                    .as_array()
+                    .map(|a| a.iter().filter(|v| v["type"] == "release").map(|v| s(v, "id")).collect())
+                    .unwrap_or_default())
+            }
+            "paper" | "folia" => {
+                let v = self.get_json(&format!("https://fill.papermc.io/v3/projects/{software}")).await?;
+                let mut all: Vec<String> = v["versions"]
+                    .as_object()
+                    .map(|o| o.values().filter_map(Value::as_array).flatten().filter_map(|x| x.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                all.retain(|x| is_release(x));
+                all.sort_by(|a, b| cmp_versions(b, a));
+                Ok(all)
+            }
+            "purpur" => {
+                let v = self.get_json("https://api.purpurmc.org/v2/purpur").await?;
+                let mut all: Vec<String> = v["versions"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+                all.retain(|x| is_release(x));
+                all.sort_by(|a, b| cmp_versions(b, a));
+                Ok(all)
+            }
+            "fabric" => {
+                let v = self.get_json("https://meta.fabricmc.net/v2/versions/game").await?;
+                Ok(v.as_array()
+                    .map(|a| a.iter().filter(|g| g["stable"] == true).map(|g| s(g, "version")).filter(|x| is_release(x)).collect())
+                    .unwrap_or_default())
+            }
+            _ => Err("Unknown server software".into()),
+        }
+    }
+
+    /// The Java version this Minecraft version needs (from the version file of Mojang, with a fallback).
+    async fn required_java(&self, mc: &str) -> u32 {
+        let from_mojang = async {
+            let m = self.get_json(MANIFEST).await.ok()?;
+            let url = m["versions"].as_array()?.iter().find(|v| v["id"] == mc).map(|v| s(v, "url"))?;
+            let j = self.get_json(&url).await.ok()?;
+            j["javaVersion"]["majorVersion"].as_u64().map(|n| n as u32)
+        };
+        from_mojang.await.unwrap_or_else(|| java_for_version(mc))
+    }
+
+    async fn resolve(&self, software: &str, mc: &str) -> Result<Download, String> {
+        match software {
+            "vanilla" => {
+                let m = self.get_json(MANIFEST).await?;
+                let url = m["versions"]
+                    .as_array()
+                    .and_then(|a| a.iter().find(|v| v["id"] == mc))
+                    .map(|v| s(v, "url"))
+                    .ok_or_else(|| format!("Minecraft {mc} does not exist"))?;
+                let j = self.get_json(&url).await?;
+                let srv = &j["downloads"]["server"];
+                if srv["url"].as_str().is_none() {
+                    return Err(format!("Mojang has no server download for {mc}"));
+                }
+                Ok(Download { url: s(srv, "url"), sha256: None, sha1: Some(s(srv, "sha1")).filter(|x| !x.is_empty()), build: String::new() })
+            }
+            "paper" | "folia" => {
+                let builds = self.get_json(&format!("https://fill.papermc.io/v3/projects/{software}/versions/{mc}/builds")).await?;
+                let arr = builds.as_array().ok_or_else(|| format!("{software} has no builds for {mc}"))?;
+                let best = arr
+                    .iter()
+                    .filter(|b| b["channel"] == "STABLE")
+                    .max_by_key(|b| b["id"].as_u64().unwrap_or(0))
+                    .ok_or_else(|| format!("There is no stable {software} build for Minecraft {mc} yet. Pick another version."))?;
+                let d = &best["downloads"]["server:default"];
+                if d["url"].as_str().is_none() {
+                    return Err(format!("{software} has no download for {mc}"));
+                }
+                Ok(Download {
+                    url: s(d, "url"),
+                    sha256: Some(s(&d["checksums"], "sha256")).filter(|x| !x.is_empty()),
+                    sha1: None,
+                    build: best["id"].as_u64().map(|n| n.to_string()).unwrap_or_default(),
+                })
+            }
+            "purpur" => {
+                let v = self.get_json(&format!("https://api.purpurmc.org/v2/purpur/{mc}")).await?;
+                let latest = s(&v["builds"], "latest");
+                if latest.is_empty() {
+                    return Err(format!("Purpur has no build for Minecraft {mc}"));
+                }
+                Ok(Download { url: format!("https://api.purpurmc.org/v2/purpur/{mc}/{latest}/download"), sha256: None, sha1: None, build: latest })
+            }
+            "fabric" => {
+                let loaders = self.get_json("https://meta.fabricmc.net/v2/versions/loader").await?;
+                let installers = self.get_json("https://meta.fabricmc.net/v2/versions/installer").await?;
+                let pick = |v: &Value| -> Option<String> {
+                    let a = v.as_array()?;
+                    a.iter().find(|x| x["stable"] == true).or_else(|| a.first()).map(|x| s(x, "version"))
+                };
+                let loader = pick(&loaders).ok_or("Could not find a Fabric loader version")?;
+                let installer = pick(&installers).ok_or("Could not find a Fabric installer version")?;
+                Ok(Download {
+                    url: format!("https://meta.fabricmc.net/v2/versions/loader/{mc}/{loader}/{installer}/server/jar"),
+                    sha256: None,
+                    sha1: None,
+                    build: loader,
+                })
+            }
+            _ => Err("Unknown server software".into()),
+        }
+    }
+
+    // ----- java -----
+
+    async fn ensure_java(&self, id: &str, meta: &Meta) -> Result<PathBuf, String> {
+        let required = if meta.java_major > 0 { meta.java_major } else { self.required_java(&meta.mc_version).await };
+        if !meta.java_path.trim().is_empty() {
+            let p = PathBuf::from(meta.java_path.trim());
+            return match java_major(&p).await {
+                Some(m) if m >= required => Ok(p),
+                Some(m) => Err(format!("The Java you chose is version {m}, but Minecraft {} needs Java {required} or newer", meta.mc_version)),
+                None => Err("The Java you chose does not work. Clear the Java field to let Nyx pick one.".into()),
+            };
+        }
+        let want = runtime_major(required);
+        // 1. a runtime Nyx installed earlier
+        let managed = self.root.join("runtimes").join(format!("java-{want}"));
+        if let Some(j) = find_java_in(&managed, 3) {
+            if java_major(&j).await.is_some() {
+                return Ok(j);
+            }
+        }
+        // 2. Java that is already on this PC
+        for cand in system_java_candidates() {
+            if let Some(m) = java_major(&cand).await {
+                if java_acceptable(m, required) {
+                    return Ok(cand);
+                }
+            }
+        }
+        // 3. download Temurin
+        self.install_runtime(id, want).await?;
+        find_java_in(&managed, 3).ok_or_else(|| "The downloaded Java could not be found".to_string())
+    }
+
+    async fn install_runtime(&self, id: &str, major: u32) -> Result<(), String> {
+        let os = if cfg!(windows) {
+            "windows"
+        } else if cfg!(target_os = "macos") {
+            "mac"
+        } else {
+            "linux"
+        };
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "x64",
+            "aarch64" => "aarch64",
+            other => return Err(format!("Nyx cannot download Java for {other}. Install Java {major} and set it in the server settings.")),
+        };
+        let url = format!("https://api.adoptium.net/v3/binary/latest/{major}/ga/{os}/{arch}/jre/hotspot/normal/eclipse");
+        let runtimes = self.root.join("runtimes");
+        let archive = runtimes.join(if cfg!(windows) { format!("java-{major}.zip") } else { format!("java-{major}.tar.gz") });
+        let label = format!("Java {major}");
+        self.log(id, &format!("[Nyx] Downloading Java {major} (Eclipse Temurin)..."));
+        self.download(id, &url, &archive, &label, None, None).await?;
+        self.log(id, "[Nyx] Unpacking Java...");
+        let dest = runtimes.join(format!("java-{major}"));
+        let partial = runtimes.join(format!("java-{major}.partial"));
+        let (a, p) = (archive.clone(), partial.clone());
+        tokio::task::spawn_blocking(move || extract_runtime(&a, &p)).await.map_err(|e| e.to_string())??;
+        let _ = std::fs::remove_dir_all(&dest);
+        std::fs::rename(&partial, &dest).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&archive);
+        Ok(())
+    }
+
+    // ----- list / get -----
+
+    fn props_lines(&self, id: &str) -> Vec<String> {
+        let p = self.dir(id).join("data").join("server.properties");
+        std::fs::read_to_string(p).map(|t| t.lines().map(str::to_string).collect()).unwrap_or_default()
+    }
+
+    fn eula_ok(&self, id: &str) -> bool {
+        std::fs::read_to_string(self.dir(id).join("data").join("eula.txt"))
+            .map(|t| t.lines().any(|l| l.trim().eq_ignore_ascii_case("eula=true")))
+            .unwrap_or(false)
+    }
+
+    fn view(&self, m: &Meta) -> Value {
+        let lines = self.props_lines(&m.id);
+        let port: u16 = prop_get(&lines, "server-port").and_then(|p| p.trim().parse().ok()).unwrap_or(25565);
+        let (state, players) = {
+            let g = self.st();
+            (g.state.get(&m.id).cloned().unwrap_or_else(|| "stopped".into()), g.players.get(&m.id).cloned().unwrap_or_default())
+        };
+        json!({
+            "id": m.id, "name": m.name, "software": m.software, "mcVersion": m.mc_version, "build": m.build,
+            "memoryMb": m.memory_mb, "javaPath": m.java_path, "extraArgs": m.extra_args, "javaMajor": m.java_major,
+            "created": m.created, "lastStarted": m.last_started, "port": port,
+            "eula": self.eula_ok(&m.id), "state": state, "players": players,
+        })
+    }
+
+    pub fn list(&self) -> Vec<Value> {
+        let mut metas: Vec<Meta> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(self.servers_dir()) {
+            for e in rd.flatten() {
+                if let Some(id) = e.file_name().to_str() {
+                    if let Ok(m) = self.load(id) {
+                        metas.push(m);
+                    }
+                }
+            }
+        }
+        metas.sort_by_key(|m| m.created);
+        metas.iter().map(|m| self.view(m)).collect()
+    }
+
+    pub fn get(&self, id: &str) -> Result<Value, String> {
+        Ok(self.view(&self.load(id)?))
+    }
+
+    pub fn console(&self, id: &str) -> Vec<String> {
+        self.st().logs.get(id).map(|b| b.iter().cloned().collect()).unwrap_or_default()
+    }
+
+    /// The server settings the page shows (key -> value). Missing keys are not listed.
+    pub fn get_properties(&self, id: &str) -> Result<Value, String> {
+        self.load(id)?;
+        let lines = self.props_lines(id);
+        let mut map = serde_json::Map::new();
+        for l in &lines {
+            if let Some(k) = prop_line_key(l) {
+                if let Some(v) = prop_get(&lines, k) {
+                    map.insert(k.to_string(), Value::String(v));
+                }
+            }
+        }
+        Ok(Value::Object(map))
+    }
+
+    pub fn set_properties(&self, id: &str, values: Vec<(String, String)>) -> Result<(), String> {
+        self.load(id)?;
+        let mut lines = self.props_lines(id);
+        for (k, v) in values {
+            if !valid_prop_key(&k) {
+                return Err(format!("Invalid setting name: {k}"));
+            }
+            if v.contains('\n') || v.contains('\r') || v.len() > 500 {
+                return Err(format!("Invalid value for {k}"));
+            }
+            if k == "server-port" {
+                let p: u32 = v.trim().parse().map_err(|_| "The port must be a number".to_string())?;
+                if !(1024..=65535).contains(&p) {
+                    return Err("The port must be between 1024 and 65535".into());
+                }
+            }
+            prop_set(&mut lines, &k, v.trim_end());
+        }
+        let mut text = lines.join("\n");
+        text.push('\n');
+        write_atomic(&self.dir(id).join("data").join("server.properties"), text.as_bytes())
+    }
+
+    // ----- create / update / delete -----
+
+    fn free_port(&self) -> u16 {
+        let used: HashSet<u16> = self
+            .list()
+            .iter()
+            .filter_map(|v| v["port"].as_u64().map(|p| p as u16))
+            .collect();
+        (25565u16..25665).find(|p| !used.contains(p) && port_free(*p)).unwrap_or(25565)
+    }
+
+    fn check_args(args: &str) -> Result<(), String> {
+        for t in args.split_whitespace() {
+            if !t.starts_with('-') || t == "-jar" {
+                return Err(format!("\"{t}\" is not a valid Java option (they start with -)"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Downloads the server software into the server folder. A jar that is already there is kept as `server.jar.bak`.
+    async fn install_jar(&self, meta: &mut Meta) -> Result<(), String> {
+        let dl = self.resolve(&meta.software, &meta.mc_version).await?;
+        let data = self.dir(&meta.id).join("data");
+        std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+        let jar = data.join("server.jar");
+        let incoming = data.join("server.new");
+        let label = SOFTWARE.iter().find(|x| x.0 == meta.software).map(|x| x.1).unwrap_or("Server");
+        self.download(&meta.id, &dl.url, &incoming, &format!("{label} {}", meta.mc_version), dl.sha256.as_deref(), dl.sha1.as_deref()).await?;
+        if jar.exists() {
+            let _ = std::fs::remove_file(data.join("server.jar.bak"));
+            let _ = std::fs::rename(&jar, data.join("server.jar.bak"));
+        }
+        std::fs::rename(&incoming, &jar).map_err(|e| e.to_string())?;
+        meta.build = dl.build;
+        meta.java_major = self.required_java(&meta.mc_version).await;
+        Ok(())
+    }
+
+    pub async fn create(self: &Arc<Self>, name: &str, software: &str, mc_version: &str, memory_mb: u32) -> Result<Value, String> {
+        let name = clean_name(name)?;
+        if !SOFTWARE.iter().any(|x| x.0 == software) {
+            return Err("Unknown server software".into());
+        }
+        if !is_release(mc_version) {
+            return Err("Choose a Minecraft version".into());
+        }
+        if !(512..=65536).contains(&memory_mb) {
+            return Err("The memory must be between 512 MB and 64 GB".into());
+        }
+        let id = new_id();
+        let mut meta = Meta {
+            id: id.clone(),
+            name,
+            software: software.to_string(),
+            mc_version: mc_version.to_string(),
+            build: String::new(),
+            memory_mb,
+            java_path: String::new(),
+            extra_args: String::new(),
+            java_major: 0,
+            created: now(),
+            last_started: 0,
+        };
+        self.begin(&id, "installing")?;
+        let result = async {
+            std::fs::create_dir_all(self.dir(&id).join("data")).map_err(|e| e.to_string())?;
+            self.install_jar(&mut meta).await?;
+            self.save(&meta)?;
+            let port = self.free_port();
+            let motd = format!("{} - hosted with Nyx", meta.name);
+            self.set_properties(&id, vec![("server-port".into(), port.to_string()), ("motd".into(), motd)])?;
+            Ok::<(), String>(())
+        }
+        .await;
+        self.clear(&id);
+        match result {
+            Ok(()) => {
+                self.emit_status(&id, json!({}));
+                self.get(&id)
+            }
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(self.dir(&id));
+                Err(e)
+            }
+        }
+    }
+
+    /// Another Minecraft version of the same software (worlds and settings stay). Going back to an older version can damage worlds.
+    pub async fn change_version(self: &Arc<Self>, id: &str, mc_version: &str) -> Result<Value, String> {
+        let mut meta = self.load(id)?;
+        if !is_release(mc_version) {
+            return Err("Choose a Minecraft version".into());
+        }
+        self.begin(id, "installing")?;
+        meta.mc_version = mc_version.to_string();
+        let result = self.install_jar(&mut meta).await.and_then(|_| self.save(&meta));
+        self.clear(id);
+        self.emit_status(id, json!({}));
+        result?;
+        self.get(id)
+    }
+
+    pub fn update(&self, id: &str, name: Option<String>, memory_mb: Option<u32>, java_path: Option<String>, extra_args: Option<String>) -> Result<Value, String> {
+        let mut m = self.load(id)?;
+        if let Some(n) = name {
+            m.name = clean_name(&n)?;
+        }
+        if let Some(mem) = memory_mb {
+            if !(512..=65536).contains(&mem) {
+                return Err("The memory must be between 512 MB and 64 GB".into());
+            }
+            m.memory_mb = mem;
+        }
+        if let Some(j) = java_path {
+            m.java_path = j.trim().to_string();
+        }
+        if let Some(a) = extra_args {
+            Self::check_args(&a)?;
+            m.extra_args = a.trim().to_string();
+        }
+        self.save(&m)?;
+        Ok(self.view(&m))
+    }
+
+    pub fn delete(&self, id: &str) -> Result<(), String> {
+        self.load(id)?;
+        if self.state_of(id) != "stopped" {
+            return Err("Stop the server first".into());
+        }
+        std::fs::remove_dir_all(self.dir(id)).map_err(|e| e.to_string())?;
+        self.st().logs.remove(id);
+        Ok(())
+    }
+
+    pub fn set_eula(&self, id: &str, accept: bool) -> Result<(), String> {
+        self.load(id)?;
+        let text = format!(
+            "#By changing the setting below to TRUE you are indicating your agreement to the Minecraft EULA (https://aka.ms/MinecraftEULA).\neula={accept}\n"
+        );
+        write_atomic(&self.dir(id).join("data").join("eula.txt"), text.as_bytes())
+    }
+
+    // ----- run -----
+
+    pub fn start(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let meta = self.load(id)?;
+        if !self.eula_ok(id) {
+            return Err("Accept the Minecraft EULA first".into());
+        }
+        if !self.dir(id).join("data").join("server.jar").is_file() {
+            return Err("server.jar is missing. Use \"Change version\" to download it again.".into());
+        }
+        let lines = self.props_lines(id);
+        let port: u16 = prop_get(&lines, "server-port").and_then(|p| p.trim().parse().ok()).unwrap_or(25565);
+        if !port_free(port) {
+            return Err(format!("Port {port} is already used by another program or server. Change the port in the settings."));
+        }
+        self.begin(id, "preparing")?;
+        self.st().logs.remove(id);
+        let this = self.clone();
+        tokio::spawn(async move {
+            let id = meta.id.clone();
+            if let Err(e) = this.run(meta).await {
+                this.log(&id, &format!("[Nyx] {e}"));
+                this.clear(&id);
+                this.emit_status(&id, json!({ "message": e, "error": true }));
+            }
+        });
+        Ok(())
+    }
+
+    async fn run(self: &Arc<Self>, mut meta: Meta) -> Result<(), String> {
+        let id = meta.id.clone();
+        let java = self.ensure_java(&id, &meta).await?;
+        let data = self.dir(&id).join("data");
+        self.log(&id, &format!("[Nyx] Starting {} {} with {}", meta.software, meta.mc_version, java.display()));
+
+        let mut cmd = tokio::process::Command::new(&java);
+        cmd.current_dir(&data)
+            .arg(format!("-Xms{}M", meta.memory_mb.min(1024)))
+            .arg(format!("-Xmx{}M", meta.memory_mb))
+            .arg("-Dfile.encoding=UTF-8");
+        for a in meta.extra_args.split_whitespace() {
+            cmd.arg(a);
+        }
+        cmd.arg("-jar")
+            .arg("server.jar")
+            .arg("nogui")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(windows)]
+        cmd.creation_flags(0x0800_0000);
+        let mut child = cmd.spawn().map_err(|e| format!("Could not start Java: {e}"))?;
+
+        let mut stdin = child.stdin.take();
+        let out = child.stdout.take();
+        let err = child.stderr.take();
+        let (tx, mut rx) = mpsc::unbounded_channel::<Cmd>();
+        {
+            let mut g = self.st();
+            g.run.insert(id.clone(), Run { tx });
+            g.state.insert(id.clone(), "starting".into());
+            g.players.insert(id.clone(), Vec::new());
+        }
+        self.emit_status(&id, json!({}));
+        meta.last_started = now();
+        let _ = self.save(&meta);
+
+        let mut readers = Vec::new();
+        if let Some(o) = out {
+            readers.push(tokio::spawn(pump(self.clone(), id.clone(), o)));
+        }
+        if let Some(e) = err {
+            readers.push(tokio::spawn(pump(self.clone(), id.clone(), e)));
+        }
+
+        let mut closed = false;
+        let status = loop {
+            tokio::select! {
+                s = child.wait() => break s.ok(),
+                c = rx.recv(), if !closed => match c {
+                    Some(Cmd::Line(l)) => {
+                        if let Some(si) = stdin.as_mut() {
+                            let _ = si.write_all(format!("{l}\n").as_bytes()).await;
+                            let _ = si.flush().await;
+                        }
+                    }
+                    Some(Cmd::Kill) => { let _ = child.kill().await; }
+                    None => closed = true,
+                },
+            }
+        };
+        for r in readers {
+            let _ = r.await;
+        }
+        let requested = self.state_of(&id) == "stopping";
+        let code = status.and_then(|s| s.code());
+        let crashed = !requested && status.map(|s| !s.success()).unwrap_or(true);
+        self.log(&id, &format!("[Nyx] The server stopped (exit code {}).", code.map_or("?".to_string(), |c| c.to_string())));
+        self.clear(&id);
+        self.emit_status(&id, json!({ "code": code, "crashed": crashed }));
+        Ok(())
+    }
+
+    fn sender(&self, id: &str) -> Option<mpsc::UnboundedSender<Cmd>> {
+        self.st().run.get(id).map(|r| r.tx.clone())
+    }
+
+    /// Asks the server to save and stop. After 60 seconds without success the process is killed.
+    pub fn stop(self: &Arc<Self>, id: &str) -> Result<(), String> {
+        let Some(tx) = self.sender(id) else {
+            return Err("The server is not running".into());
+        };
+        if self.state_of(id) == "stopping" {
+            return Ok(());
+        }
+        self.set_state(id, "stopping");
+        let _ = tx.send(Cmd::Line("stop".into()));
+        let this = self.clone();
+        let id = id.to_string();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            if this.state_of(&id) == "stopping" {
+                if let Some(tx) = this.sender(&id) {
+                    this.log(&id, "[Nyx] The server did not stop in time, it is being killed.");
+                    let _ = tx.send(Cmd::Kill);
+                }
+            }
+        });
+        Ok(())
+    }
+
+    pub fn kill(&self, id: &str) -> Result<(), String> {
+        match self.sender(id) {
+            Some(tx) => {
+                self.set_state(id, "stopping");
+                let _ = tx.send(Cmd::Kill);
+                Ok(())
+            }
+            None => Err("The server is not running".into()),
+        }
+    }
+
+    pub fn send(&self, id: &str, line: &str) -> Result<(), String> {
+        let line = line.trim().trim_start_matches('/');
+        if line.is_empty() || line.contains('\n') || line.contains('\r') {
+            return Err("Enter one command".into());
+        }
+        match self.sender(id) {
+            Some(tx) => {
+                self.log(id, &format!("> {line}"));
+                let _ = tx.send(Cmd::Line(line.to_string()));
+                Ok(())
+            }
+            None => Err("The server is not running".into()),
+        }
+    }
+
+    /// Called when Nyx closes: stops every server cleanly (they save the world), kills what does not stop in time.
+    pub async fn shutdown_all(&self, wait: Duration) {
+        let ids: Vec<String> = self.st().run.keys().cloned().collect();
+        if ids.is_empty() {
+            return;
+        }
+        for id in &ids {
+            if let Some(tx) = self.sender(id) {
+                self.st().state.insert(id.clone(), "stopping".into());
+                let _ = tx.send(Cmd::Line("stop".into()));
+            }
+        }
+        let deadline = std::time::Instant::now() + wait;
+        while std::time::Instant::now() < deadline && !self.st().run.is_empty() {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        let left: Vec<String> = self.st().run.keys().cloned().collect();
+        for id in left {
+            if let Some(tx) = self.sender(&id) {
+                let _ = tx.send(Cmd::Kill);
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+    }
+
+    pub fn has_running(&self) -> bool {
+        !self.st().state.is_empty()
+    }
+
+    /// The address of this PC in the local network (no data is sent, the socket only picks the right network card).
+    pub fn local_ip() -> Option<String> {
+        let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        sock.connect("8.8.8.8:80").ok()?;
+        let ip = sock.local_addr().ok()?.ip();
+        if ip.is_loopback() || ip.is_unspecified() {
+            None
+        } else {
+            Some(ip.to_string())
+        }
+    }
+}
+
+async fn pump<R: AsyncRead + Unpin>(this: Arc<Servers>, id: String, r: R) {
+    let mut br = BufReader::new(r);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match br.read_until(b'\n', &mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(_) => this.on_line(&id, &String::from_utf8_lossy(&buf)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_sort_and_filter() {
+        let mut v = vec!["1.8".to_string(), "1.21.10".to_string(), "1.21.9".to_string(), "26.1".to_string()];
+        v.sort_by(|a, b| cmp_versions(b, a));
+        assert_eq!(v, ["26.1", "1.21.10", "1.21.9", "1.8"]);
+        assert!(is_release("1.21.4"));
+        assert!(!is_release("1.21-pre1"));
+        assert!(!is_release("24w10a"));
+    }
+
+    #[test]
+    fn java_rules() {
+        assert_eq!(java_for_version("1.21.1"), 21);
+        assert_eq!(java_for_version("1.20.4"), 17);
+        assert_eq!(java_for_version("1.20.5"), 21);
+        assert_eq!(java_for_version("1.16.5"), 8);
+        assert_eq!(java_for_version("26.1"), 25);
+        assert_eq!(runtime_major(16), 17);
+        assert!(java_acceptable(21, 21));
+        assert!(java_acceptable(21, 17));
+        assert!(!java_acceptable(17, 21));
+        assert!(!java_acceptable(17, 8));
+    }
+
+    #[test]
+    fn properties_roundtrip() {
+        let mut lines = vec!["#comment".to_string(), "server-port=25565".to_string(), "motd = Hello".to_string()];
+        assert_eq!(prop_get(&lines, "motd").as_deref(), Some("Hello"));
+        prop_set(&mut lines, "server-port", "25570");
+        prop_set(&mut lines, "motd", "Grüße § \\ x");
+        assert_eq!(prop_get(&lines, "server-port").as_deref(), Some("25570"));
+        assert_eq!(prop_get(&lines, "motd").as_deref(), Some("Grüße § \\ x"));
+        assert!(lines.iter().any(|l| l.contains("\\u00fc")));
+        prop_set(&mut lines, "pvp", "false");
+        assert_eq!(lines.last().unwrap(), "pvp=false");
+    }
+
+    #[test]
+    fn ansi_and_paths() {
+        assert_eq!(strip_ansi("\u{1b}[32mDone\u{1b}[0m"), "Done");
+        assert!(safe_relative(Path::new("jdk-21/bin/java")).is_some());
+        assert!(safe_relative(Path::new("jdk-21/../../x")).is_none());
+        assert!(safe_relative(Path::new("jdk-21")).is_none());
+    }
+}

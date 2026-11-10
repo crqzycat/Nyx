@@ -571,3 +571,39 @@
     .set-grp { display:none; }
     .set-nav .stab { width:auto; }
   }
+
+  /* servers */
+  .srv-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:calc(14px * var(--d)); }
+  .srv-card { background:var(--card-s); border:1px solid var(--line); border-radius:calc(16px * var(--rs)); padding:calc(16px * var(--d)); display:flex; flex-direction:column; gap:8px; cursor:pointer; transition:transform .1s, border-color .1s; }
+  .srv-card:hover { transform:translateY(-2px); border-color:var(--accent); }
+  .srv-top { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .srv-name { font-weight:700; font-size:calc(15px * var(--fz)); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+  .srv-actions { display:flex; gap:8px; margin-top:6px; }
+  .srv-empty { grid-column:1 / -1; border:2px dashed var(--line); border-radius:calc(16px * var(--rs)); padding:36px 20px; display:flex; flex-direction:column; align-items:center; gap:12px; text-align:center; }
+  .srv-empty-title { font-weight:700; font-size:calc(16px * var(--fz)); }
+  .srv-badge { border-radius:calc(999px * var(--rs)); padding:2px 10px; font-size:calc(11px * var(--fz)); border:1px solid var(--line); color:var(--dim); white-space:nowrap; }
+  .srv-badge.running { color:#34d399; border-color:#34d399; }
+  .srv-badge.starting, .srv-badge.preparing, .srv-badge.installing, .srv-badge.stopping { color:#fbbf24; border-color:#fbbf24; }
+  .srv-head { display:flex; align-items:center; gap:16px; margin-bottom:14px; flex-wrap:wrap; }
+  .srv-progress { display:flex; flex-direction:column; gap:4px; margin:4px 0 8px; }
+  .srv-bar { height:6px; background:var(--panel-s); border-radius:calc(3px * var(--rs)); overflow:hidden; }
+  .srv-bar div { height:100%; width:0; background:var(--accent); transition:width .15s; }
+  .srv-conn-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:12px; align-items:center; }
+  .srv-conn-row code { font-family:Consolas, "DejaVu Sans Mono", monospace; user-select:all; color:var(--accent2); }
+  .srv-body { display:flex; flex-direction:column; gap:12px; }
+  .srv-log { background:#0b0c0e; border:1px solid var(--line); border-radius:calc(12px * var(--rs)); padding:12px 14px; font-family:Consolas, "DejaVu Sans Mono", monospace; font-size:calc(12px * var(--fz)); line-height:1.5; height:340px; overflow:auto; white-space:pre-wrap; word-break:break-word; user-select:text; color:#c9d1d9; }
+  .srv-log .nyx { color:var(--accent2); }
+  .srv-log .cmd { color:#7dd3fc; }
+  .srv-log .warn { color:#fbbf24; }
+  .srv-log .err { color:#f87171; }
+  .srv-cmdrow { display:flex; gap:10px; }
+  .srv-cmdrow input { flex:1; font-family:Consolas, "DejaVu Sans Mono", monospace; }
+  .srv-settings .panel { max-width:none; }
+  .srv-field { display:flex; flex-direction:column; gap:6px; }
+  .srv-field > span { color:var(--dim); font-size:calc(12px * var(--fz)); }
+  .srv-field input[type=range] { width:100%; }
+  .srv-files { display:flex; flex-direction:column; gap:10px; }
+  .srv-file { display:flex; align-items:center; justify-content:space-between; gap:14px; background:var(--card-s); border:1px solid var(--line); border-radius:calc(12px * var(--rs)); padding:calc(12px * var(--d)) calc(14px * var(--d)); }
+  #srvNewForm { display:flex; flex-direction:column; gap:14px; }
+  #srvNewForm label { display:flex; flex-direction:column; gap:6px; }
+  #srvNewMem { width:100%; }

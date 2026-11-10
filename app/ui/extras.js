@@ -13,6 +13,7 @@ function rerenderAll() {
   loadHome();
   if (currentTab === 'stats') loadStats();
   if (currentTab === 'skins') loadSkins();
+  if (currentTab === 'servers') renderServers();
   if (M.inst && currentTab === 'mdetail') { applyInstanceTabs(); renderMHeader(); renderMRows(); fillOptions(); }
 }
 
