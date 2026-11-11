@@ -72,11 +72,23 @@ NEUE VERSION VERÖFFENTLICHEN - SCHRITT FÜR SCHRITT
      "download/Nyx_1.0.2_x64_en-US.msi" (zwei Stellen, gleiche Zeile)
    - Zeile "Version 1.0.2 · Windows 64-Bit · kostenlos" (DE) und
      "Version 1.0.2 · Windows 64-bit · free" (EN)
+   - Prüfsumme (SHA-256) auf der Defender-Seite aktualisieren, siehe Schritt 4b.
    Die Datei ist nach dem Ändern gleich fertig, kein weiteres Skript nötig.
+
+4b. PRÜFSUMME AKTUALISIEREN (Web-Nyx\defender\index.html)
+   Hash der neuen Installer-Datei (genau die, die hochgeladen wird):
+
+     Get-FileHash .\target\release\bundle\nsis\Nyx_1.0.2_x64-setup.exe -Algorithm SHA256
+
+   Den Wert (Zeile "Hash") zweimal in defender\index.html ersetzen: einmal im
+   deutschen Block und einmal im englischen Block. Dort steht ein <code>...</code>
+   mit dem alten Hash der Version 1.0.1. Der Hash muss zur hochgeladenen Datei
+   passen. Stimmt er nicht, sieht der Nutzer eine falsche Prüfsumme.
+   Dateigröße zusätzlich im FTP-Programm vergleichen.
 
 5. HOCHLADEN PER FTP (ALL-INKL), IN DIESER REIHENFOLGE
    a) Neue .exe und .msi nach  /nyx-launcher.at/download/
-   b) Geänderte index.html nach /nyx-launcher.at/
+   b) Geänderte index.html und defender\index.html nach /nyx-launcher.at/ bzw. /nyx-launcher.at/defender/
    c) latest.json ZULETZT nach /nyx-launcher.at/
       (so zeigt die Update-Datei nie auf eine Datei, die noch fehlt)
    Die .sig-Datei wird NICHT hochgeladen. Nur latest.json braucht sie intern,
@@ -86,6 +98,8 @@ NEUE VERSION VERÖFFENTLICHEN - SCHRITT FÜR SCHRITT
    - Ältere Version starten. Nach ca. 6 Sekunden erscheint unten rechts der
      Hinweis "Nyx 1.0.2 ist verfügbar".
    - Oder: Einstellungen > Verhalten > "Nach Updates suchen".
+   - Prüfsumme im Test: Dateigröße und Hash der hochgeladenen Datei mit
+     der Angabe auf nyx-launcher.at/defender/ vergleichen.
    - Direkt prüfen: https://nyx-launcher.at/latest.json im Browser öffnen,
      dort muss die neue Version stehen.
    - Kommt kein Hinweis: latest.json-Upload prüfen, pubkey prüfen. Ein falscher
@@ -124,6 +138,7 @@ SCHNELL-CHECKLISTE
 [ ] .\tools\make-latest.ps1 -Version X.Y.Z -Notes "..." ausgeführt
 [ ] index.html: Links und Versionszeile angepasst
 [ ] .exe und .msi nach download/ hochgeladen
-[ ] index.html hochgeladen
+[ ] Prüfsumme in defender\index.html eingetragen (DE und EN)
+[ ] index.html, defender\, css\, js\, legal\ hochgeladen
 [ ] latest.json ZULETZT hochgeladen
 [ ] Update im Launcher getestet
