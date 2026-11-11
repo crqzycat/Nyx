@@ -24,7 +24,7 @@
       "csp": null
     }
   },
-"bundle": {
+  "bundle": {
     "active": true,
     "targets": ["nsis", "msi"],
     "createUpdaterArtifacts": true,
@@ -35,7 +35,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRBOTQ2QjY5QzZGRDkwM0YKUldRL2tQM0dhV3VVU25XWWJmNU5Ick1nYlcvRFRRUm1YZWpNWGdzMDNDb0tFa3Q4RVVCbndKSy8K",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDczMDNBOUM1MTg0MDU4RDgKUldUWVdFQVl4YWtEYytzTFp4a3QwQ1B2UWlKdHRjSTNwTnFxMk8vLzI2VEV6NE03ZHlqd1FJN0MK",
       "endpoints": ["https://nyx-launcher.at/latest.json"],
       "windows": { "installMode": "passive" }
     }
