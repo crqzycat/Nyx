@@ -572,6 +572,47 @@ async fn import_from_instance(
     Ok(json!({ "files": st.files, "bytes": st.bytes }))
 }
 
+/// Copies the synced settings (Settings > Instance sync) from the source instance into `target_id`.
+/// `None` when there is nothing to do: syncing is off, the target is the source, the source is gone
+/// or its game is running. Modpack instances never get the mod settings (they ship their own).
+async fn sync_from_source(
+    state: &AppState,
+    doc: &serde_json::Value,
+    target_id: &str,
+) -> Result<Option<(String, ui_settings::CopyStats)>, String> {
+    let target = Instance::load(&state.dirs, target_id).await.map_err(err)?;
+    let is_modpack = serde_json::to_value(&target).map(|v| !v["modpack"].is_null()).unwrap_or(false);
+    let Some(plan) = ui_settings::sync_plan(doc, is_modpack) else { return Ok(None) };
+    if plan.source == target_id || state.active.lock().await.contains(&plan.source) {
+        return Ok(None);
+    }
+    let Ok(source) = Instance::load(&state.dirs, &plan.source).await else { return Ok(None) };
+    let (from_dir, to_dir) = (source.game_dir(&state.dirs), target.game_dir(&state.dirs));
+    let categories = plan.categories;
+    let st = tauri::async_runtime::spawn_blocking(move || ui_settings::import_from_instance(&from_dir, &to_dir, &categories))
+        .await
+        .map_err(err)??;
+    Ok(Some((source.name.clone(), st)))
+}
+
+/// Takes over the synced settings into one instance: right after it was created, or for
+/// "Copy to all instances now". Returns null when there was nothing to copy.
+#[tauri::command]
+async fn sync_instance(
+    state: State<'_, AppState>,
+    ui: State<'_, UiState>,
+    id: String,
+) -> Result<serde_json::Value, String> {
+    if state.active.lock().await.contains(&id) {
+        return Err("Close the game of this instance before syncing it".into());
+    }
+    let doc = ui_settings::load(&ui.paths).settings;
+    Ok(match sync_from_source(&state, &doc, &id).await? {
+        Some((from, st)) => json!({ "from": from, "files": st.files, "bytes": st.bytes }),
+        None => serde_json::Value::Null,
+    })
+}
+
 // ---- Bedrock Edition instances (Windows), see bedrock.rs ----
 
 #[tauri::command]
@@ -984,6 +1025,13 @@ async fn play(
                     json!({ "id": id, "state": "error", "message": format!("Pre-launch command failed: {e}") }),
                 );
                 return;
+            }
+        }
+        // Settings > Instance sync: take over options, server list ... of the source instance before every start.
+        // A failure never keeps the game from starting.
+        if ui_settings::sync_before_launch(&doc) {
+            if let Err(e) = sync_from_source(&state, &doc, &id).await {
+                eprintln!("instance sync: {e}");
             }
         }
         // the Nyx menu theme: a resource pack in the instance folder, switched on or off in options.txt
@@ -1720,6 +1768,7 @@ fn main() {
             duplicate_instance,
             import_preview,
             import_from_instance,
+            sync_instance,
             bedrock_state,
             bedrock_create,
             bedrock_rename,

@@ -124,6 +124,7 @@ pub fn defaults() -> Value {
         },
         "inGame": { "menuTheme": true, "colors": { "bg": "#0d0b14", "accent": "#8b5cf6" } },
         "favorites": { "items": [], "onCreate": "ask" },
+        "instanceSync": { "source": "", "categories": ["options", "servers"], "onCreate": "ask", "beforeLaunch": false },
         "search": { "mode": "infinite" },
         "skins": { "sort": "added", "collapsed": { "your": false, "defaults": false, "capes": false, "customCapes": false } },
         "language": "en",
@@ -1514,6 +1515,43 @@ pub fn import_from_instance(from: &Path, to: &Path, categories: &[String]) -> Re
     Ok(st)
 }
 
+/// Categories that can be synced automatically. Mods and worlds are only copied by hand:
+/// mods depend on the exact Minecraft version and loader, worlds are big and easy to overwrite.
+pub const SYNC_CATEGORIES: &[&str] = &["options", "servers", "resourcepacks", "shaders", "config"];
+
+/// What `instanceSync` in settings.json asks for: copy these categories from `source` into other instances.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SyncPlan {
+    pub source: String,
+    pub categories: Vec<String>,
+}
+
+/// `None` when syncing is off (no source instance or nothing chosen).
+/// `skip_config` leaves the mod settings out, so a modpack keeps the config it ships with.
+pub fn sync_plan(doc: &Value, skip_config: bool) -> Option<SyncPlan> {
+    let s = &doc["instanceSync"];
+    let source = s["source"].as_str()?.trim().to_string();
+    if source.is_empty() {
+        return None;
+    }
+    let chosen = s["categories"].as_array()?;
+    let categories: Vec<String> = SYNC_CATEGORIES
+        .iter()
+        .filter(|k| !(skip_config && **k == "config"))
+        .filter(|k| chosen.iter().any(|c| c.as_str() == Some(**k)))
+        .map(|k| k.to_string())
+        .collect();
+    if categories.is_empty() {
+        return None;
+    }
+    Some(SyncPlan { source, categories })
+}
+
+/// Whether every start of an instance first takes over the synced settings.
+pub fn sync_before_launch(doc: &Value) -> bool {
+    doc["instanceSync"]["beforeLaunch"].as_bool().unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2020,5 +2058,19 @@ mod tests {
         assert!(out.contains("fullscreen:true"));
         assert!(!out.contains("fullscreen:false"));
         assert!(out.contains("overrideWidth:1280"));
+    }
+
+    #[test]
+    fn sync_plan_needs_a_source_and_known_categories() {
+        let mut d = defaults();
+        assert_eq!(sync_plan(&d, false), None);
+        d["instanceSync"]["source"] = json!("main");
+        d["instanceSync"]["categories"] = json!(["options", "mods", "saves", "config"]);
+        let p = sync_plan(&d, false).unwrap();
+        assert_eq!(p.source, "main");
+        assert_eq!(p.categories, vec!["options", "config"]);
+        assert_eq!(sync_plan(&d, true).unwrap().categories, vec!["options"]);
+        d["instanceSync"]["categories"] = json!([]);
+        assert_eq!(sync_plan(&d, false), None);
     }
 }

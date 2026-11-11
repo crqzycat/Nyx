@@ -1,9 +1,9 @@
 // The settings pages. Every control reads and writes one path in settings.json.
 
-const SET_TABS = [['account', 'Account'], ['general', 'General'], ['layout', 'Interface'], ['library', 'Library'], ['behavior', 'Behavior'], ['shortcuts', 'Shortcuts'], ['appearance', 'Appearance'], ['favorites', 'Favorites'], ['backup', 'Backup']];
+const SET_TABS = [['account', 'Account'], ['general', 'General'], ['layout', 'Interface'], ['library', 'Library'], ['behavior', 'Behavior'], ['shortcuts', 'Shortcuts'], ['appearance', 'Appearance'], ['favorites', 'Favorites'], ['sync', 'Instance sync'], ['backup', 'Backup']];
 // Sidebar groups, so the nine pages are not one long row.
-const SET_GROUPS = [['Personal', ['account']], ['App', ['general', 'layout', 'library', 'behavior', 'shortcuts']], ['Look', ['appearance']], ['Content', ['favorites']], ['Data', ['backup']]];
-const SET_ICONS = { account: '👤', general: '⚙️', layout: '🧩', library: '📚', behavior: '🎮', shortcuts: '⌨️', appearance: '🎨', favorites: '⭐', backup: '💾' };
+const SET_GROUPS = [['Personal', ['account']], ['App', ['general', 'layout', 'library', 'behavior', 'shortcuts']], ['Look', ['appearance']], ['Content', ['favorites', 'sync']], ['Data', ['backup']]];
+const SET_ICONS = { account: '👤', general: '⚙️', layout: '🧩', library: '📚', behavior: '🎮', shortcuts: '⌨️', appearance: '🎨', favorites: '⭐', sync: '🔄', backup: '💾' };
 const SET_INFO = {
   account: 'Sign in and manage your Minecraft accounts.',
   general: 'Memory, Java and login defaults for new instances.',
@@ -13,12 +13,13 @@ const SET_INFO = {
   shortcuts: 'Keyboard shortcuts for quick actions.',
   appearance: 'Themes, colors, background and fonts.',
   favorites: 'Mods you want in every new instance.',
+  sync: 'Keep settings the same in all your instances.',
   backup: 'Export, import and reset your settings.',
 };
 // Extra search words (English + German) per page and per panel, so "ram", "dark" or "sprache" find the right place.
 const SET_TAB_KW = {
   account: 'konto', general: 'allgemein', layout: 'oberflaeche interface', library: 'bibliothek', behavior: 'verhalten',
-  shortcuts: 'kuerzel tastatur', appearance: 'aussehen design', favorites: 'favoriten', backup: 'sicherung',
+  shortcuts: 'kuerzel tastatur', appearance: 'aussehen design', favorites: 'favoriten', sync: 'synchronisieren abgleich übernehmen kopieren instanz', backup: 'sicherung',
 };
 const SET_PANEL_KW = {
   'Accounts': 'login microsoft konto anmelden', 'Offline account': 'cracked name spielername',
@@ -31,6 +32,8 @@ const SET_PANEL_KW = {
   'In the game': 'menü titelbildschirm minecraft', 'Updates': 'aktualisieren automatisch intervall', 'Confirmations': 'bestätigen fragen löschen',
   'Keyboard shortcuts': 'kürzel tastatur hotkeys', 'Backup': 'sicherung export import', 'Reset': 'zurücksetzen standard',
   'When you create an instance': 'favoriten neue instanz',
+  'Source instance': 'quelle hauptinstanz vorlage synchronisieren', 'What is synced': 'optionen einstellungen server resourcepacks shader config',
+  'When it is synced': 'automatisch neue instanz start',
 };
 let settingsTab = 'account';
 let settingsSearching = false;
@@ -60,7 +63,7 @@ function onSettingsShown() {
 
 // Fills one page. Favorites is skipped while searching because it starts a Modrinth query.
 function buildSettingsTab(name) {
-  const build = { appearance: buildAppearance, layout: buildInterface, library: buildLibrarySettings, favorites: buildFavorites, behavior: buildBehavior, shortcuts: buildShortcuts, backup: buildBackup }[name];
+  const build = { appearance: buildAppearance, layout: buildInterface, library: buildLibrarySettings, favorites: buildFavorites, sync: buildSync, behavior: buildBehavior, shortcuts: buildShortcuts, backup: buildBackup }[name];
   if (build) build($('#set-' + name));
   if (name === 'general') loadGeneral();
   if (name === 'account') showAccount();
@@ -552,6 +555,87 @@ function buildShortcuts(box) {
 }
 
 // ---------- backup ----------
+// ---------- instance sync ----------
+// One instance is the source. Its settings are copied into the others: when you create one, and
+// optionally before every start. Mods and worlds are never synced automatically (see SYNC_CATEGORIES in ui_settings.rs).
+const SYNC_CATS = [
+  ['options', 'Game settings', 'Controls, video and sound options'],
+  ['servers', 'Server list', 'The servers of the Multiplayer screen'],
+  ['resourcepacks', 'Resource packs', 'The packs in the resourcepacks folder'],
+  ['shaders', 'Shader packs', 'With their settings'],
+  ['config', 'Mod settings', 'The config folder. Modpack instances keep their own.'],
+];
+const SYNC_CREATE = [['ask', 'Ask me'], ['always', 'Copy automatically'], ['never', 'Do nothing']];
+const syncCatName = (k) => tr((SYNC_CATS.find(([c]) => c === k) || [k, k])[1]);
+
+async function buildSync(box) {
+  let all = [];
+  try { all = await invoke('list_instances'); } catch (e) { setStatus(String(e), true); }
+  const s = S.data.instanceSync;
+  if (s.source && !all.some((i) => i.id === s.source)) setCfg('instanceSync.source', '');
+  const rebuild = () => buildSync(box);
+
+  const sourceOpts = [['', tr('None (sync is off)')], ...all.map((i) => [i.id, `${i.name} · ${i.mc_version} · ${LOADER_NAMES[i.loader] || i.loader}`])];
+  const panels = [panel('Source instance',
+    selCtl('Take settings from', 'instanceSync.source', sourceOpts, rebuild,
+      'This instance is the template. Its settings are copied into all your other instances.'))];
+
+  if (S.data.instanceSync.source) {
+    const catBox = el('div', { className: 'ctl' },
+      el('div', { className: 'l' }, el('span', { textContent: 'Copy these' }),
+        el('small', { textContent: 'Mods and worlds are not part of this because they depend on the Minecraft version. You can still copy them by hand from the instance page.' })),
+      checkGroup('instanceSync.categories', SYNC_CATS.map(([k, l]) => [k, tr(l)]), rebuild));
+    panels.push(panel('What is synced', catBox,
+      el('div', { className: 'note', textContent: 'Same-named files in the other instances are replaced. A replaced single file such as options.txt is kept as .bak next to it. An instance with another Minecraft version may reset settings it does not understand.' })));
+
+    const others = all.filter((i) => i.id !== S.data.instanceSync.source);
+    const nowBtn = el('button', { className: 'm-btn', textContent: 'Copy to all instances now', disabled: !others.length || !S.data.instanceSync.categories.length, onclick: () => syncAllNow(all, nowBtn) });
+    panels.push(panel('When it is synced',
+      selCtl('New instance', 'instanceSync.onCreate', SYNC_CREATE.map(([v, l]) => [v, tr(l)]), null,
+        'What happens right after you create an instance.'),
+      swCtl('Before every start', 'instanceSync.beforeLaunch', null,
+        'Takes over the settings of the source each time an instance starts. Changes you make in another instance are replaced by the source at the next start. The source itself is never changed.'),
+      ctl('Right now', nowBtn, 'Skips instances whose game is running.')));
+  } else {
+    panels.push(el('div', { className: 'note', textContent: 'Choose a source instance to turn this on.' }));
+  }
+  box.replaceChildren(...panels);
+}
+
+async function syncAllNow(all, btn) {
+  const src = all.find((i) => i.id === S.data.instanceSync.source);
+  if (!src) return;
+  const targets = all.filter((i) => i.id !== src.id);
+  if (!(await confirmDialog('Copy to all instances?', t('The settings of \"{0}\" replace the same-named files in {1} other instances.', [src.name, targets.length]), 'Copy'))) return;
+  await flushSettings();
+  btn.disabled = true;
+  let done = 0, failed = 0;
+  for (const [n, inst] of targets.entries()) {
+    setStatus(t('Copying to {0}: {1}/{2}', [inst.name, n + 1, targets.length]));
+    try { await invoke('sync_instance', { id: inst.id }); done++; } catch (e) { failed++; }
+  }
+  btn.disabled = false;
+  setStatus(failed ? t('Copied into {0} of {1} instances, {2} could not be updated (is the game running?)', [done, targets.length, failed]) : t('Copied the settings of {0} into {1} instances', [src.name, done]), !!failed);
+}
+
+// Called right after an instance was created. Asks or copies on its own, depending on the setting.
+async function offerInstanceSync(inst) {
+  const s = S.data.instanceSync;
+  if (!inst || !s || !s.source || s.source === inst.id || s.onCreate === 'never' || !(s.categories || []).length) return;
+  let all = [];
+  try { all = await invoke('list_instances'); } catch (e) { return; }
+  const src = all.find((i) => i.id === s.source);
+  if (!src) return;
+  if (s.onCreate === 'ask') {
+    const what = s.categories.map(syncCatName).join(', ');
+    if (!(await confirmDialog('Copy your settings?', t('Copy {0} from \"{1}\" into \"{2}\"?', [what, src.name, inst.name]), 'Copy'))) return;
+  }
+  try {
+    const r = await invoke('sync_instance', { id: inst.id });
+    if (r) toast(t('Copied {0} files from {1} into {2}', [r.files, r.from, inst.name]));
+  } catch (e) { setStatus(String(e), true); }
+}
+
 function buildBackup(box) {
   box.replaceChildren(
     panel('Backup',

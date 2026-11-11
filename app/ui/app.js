@@ -362,7 +362,10 @@ $('#newForm').onsubmit = async () => {
     created = await invoke('create_instance', { name: $('#newName').value, mcVersion: $('#newVersion').value, loader: $('#newLoader').value });
   } catch (e) { setStatus(String(e), true); }
   await refresh();
-  if (created) offerFavorites(created);
+  if (created) {
+    await offerInstanceSync(created);
+    offerFavorites(created);
+  }
 };
 
 
@@ -777,13 +780,14 @@ function setImporting(value) {
   $('#browsePacks').disabled = value;
 }
 
-async function runImport(label, fn) {
+async function runImport(label, fn, { sync = true } = {}) {
   if (importing) return;
   setImporting(true);
   setStatus(label);
   try {
     const inst = await fn();
     setStatus(t('Created "{0}"', [inst.name]));
+    if (sync && inst && inst.id) await offerInstanceSync(inst);
   } catch (e) {
     setStatus(String(e), true);
   }
@@ -838,7 +842,7 @@ async function showLaunchers() {
           className: 'primary small', textContent: 'Import',
           onclick: () => {
             $('#importDialog').close();
-            runImport(t('Copying {0}… this can take a while', [i.name]), () => invoke('import_external', { launcher: l.name, gameDir: i.game_dir, extra: impExtra }));
+            runImport(t('Copying {0}… this can take a while', [i.name]), () => invoke('import_external', { launcher: l.name, gameDir: i.game_dir, extra: impExtra }), { sync: false });
           },
         })));
     }

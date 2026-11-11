@@ -27,6 +27,7 @@ const DEFAULT_SETTINGS = {
   },
   inGame: { menuTheme: true, colors: { bg: '#0d0b14', accent: '#8b5cf6' } },
   favorites: { items: [], onCreate: 'ask' },
+  instanceSync: { source: '', categories: ['options', 'servers'], onCreate: 'ask', beforeLaunch: false },
   search: { mode: 'infinite' },
   skins: { sort: 'added', collapsed: { your: false, defaults: false, capes: false, customCapes: false } },
   language: 'en',
