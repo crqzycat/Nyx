@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Nyx",
-  "version": "1.0.0",
-  "identifier": "eu.crqzycat.nyx",
+  "version": "1.0.1",
+  "identifier": "nyx-launcher.at",
   "build": {
     "frontendDist": "./ui"
   },
