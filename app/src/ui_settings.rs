@@ -13,6 +13,7 @@ pub const CURRENT_VERSION: u64 = 1;
 const MAX_SETTINGS_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_THEME_BYTES: u64 = 64 * 1024;
 const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_SOUND_BYTES: u64 = 6 * 1024 * 1024;
 const MAX_SESSIONS: usize = 20_000;
 
 pub struct Paths {
@@ -31,6 +32,9 @@ impl Paths {
     }
     pub fn backgrounds(&self) -> PathBuf {
         self.root.join("backgrounds")
+    }
+    pub fn sounds(&self) -> PathBuf {
+        self.root.join("sounds")
     }
     pub fn stats(&self) -> PathBuf {
         self.root.join("stats.json")
@@ -69,7 +73,15 @@ pub fn defaults() -> Value {
             "fontSize": 14,
             "uiScale": 1.0,
             "animations": true,
-            "buttonStyle": "3d"
+            "buttonStyle": "3d",
+            "customCss": "",
+            "customCssEnabled": false,
+            "shadow": "none",
+            "borderWidth": 1,
+            "glassBlur": 10,
+            "gradients": 0,
+            "playButton": { "style": "solid", "size": "normal" },
+            "schedule": { "enabled": false, "dayTheme": "light", "nightTheme": "nyx-violet", "from": "07:00", "to": "19:00" }
         },
         "library": {
             "view": "cards",
@@ -92,13 +104,16 @@ pub fn defaults() -> Value {
                 { "id": "settings", "visible": true }
             ],
             "iconsOnly": true,
+            "position": "left",
             "pinnedInstances": []
         },
         "home": {
             "sections": [
                 { "id": "recent", "visible": true },
                 { "id": "updates", "visible": true },
-                { "id": "packs", "visible": true }
+                { "id": "packs", "visible": true },
+                { "id": "favinst", "visible": false },
+                { "id": "stats", "visible": false }
             ],
             "recentCount": 5,
             "startTab": "home"
@@ -121,6 +136,14 @@ pub fn defaults() -> Value {
                 "lastCheck": 0
             },
             "confirmDialogs": { "delete": true, "update": true }
+        },
+        "sounds": {
+            "enabled": false,
+            "volume": 0.6,
+            "click": { "kind": "none", "file": "" },
+            "launch": { "kind": "none", "file": "" },
+            "ready": { "kind": "none", "file": "" },
+            "crash": { "kind": "none", "file": "" }
         },
         "inGame": { "menuTheme": true, "colors": { "bg": "#0d0b14", "accent": "#8b5cf6" } },
         "favorites": { "items": [], "onCreate": "ask" },
@@ -369,9 +392,26 @@ pub fn clean_theme(v: &Value) -> Result<Value, String> {
     };
     let font = o.get("font").and_then(Value::as_str).unwrap_or("system");
     let font = if ["system", "sans", "serif", "mono", "rounded"].contains(&font) { font } else { "system" };
+    // optional, so theme files from before the effects existed still load
+    let fx = o.get("effects").and_then(Value::as_object);
+    let shadow = match fx.and_then(|f| f.get("shadow")).and_then(Value::as_str) {
+        Some("soft") => "soft",
+        Some("strong") => "strong",
+        _ => "none",
+    };
+    let num = |key: &str, default: f64, min: f64, max: f64| {
+        fx.and_then(|f| f.get(key)).and_then(Value::as_f64).unwrap_or(default).clamp(min, max).round()
+    };
+    let effects = json!({
+        "shadow": shadow,
+        "borderWidth": num("borderWidth", 1.0, 0.0, 3.0),
+        "glassBlur": num("glassBlur", 10.0, 0.0, 30.0),
+        "gradients": num("gradients", 0.0, 0.0, 100.0)
+    });
     Ok(json!({
         "format": "nyx-theme", "version": 1, "id": id, "name": name, "base": base,
-        "colors": Value::Object(colors), "radius": radius, "density": density, "font": font
+        "colors": Value::Object(colors), "radius": radius, "density": density, "font": font,
+        "effects": effects
     }))
 }
 
@@ -480,6 +520,52 @@ pub fn prune_backgrounds(paths: &Paths, keep: &str) {
     let Ok(rd) = std::fs::read_dir(paths.backgrounds()) else { return };
     for e in rd.flatten() {
         if e.file_name().to_string_lossy() != keep {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// custom sounds (copied into the settings folder, never linked)
+// ---------------------------------------------------------------------------------------------
+
+fn sound_mime(ext: &str) -> Option<&'static str> {
+    match ext {
+        "mp3" => Some("audio/mpeg"),
+        "wav" => Some("audio/wav"),
+        "ogg" | "oga" => Some("audio/ogg"),
+        "flac" => Some("audio/flac"),
+        "m4a" => Some("audio/mp4"),
+        _ => None,
+    }
+}
+
+/// Copies the chosen sound to `sounds/` and returns the stored file name.
+pub fn import_sound(paths: &Paths, src: &Path) -> Result<String, String> {
+    let ext = src.extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).unwrap_or_default();
+    sound_mime(&ext).ok_or("Choose an MP3, WAV, OGG, FLAC or M4A file")?;
+    let bytes = read_limited(src, MAX_SOUND_BYTES)?;
+    let name = format!("snd-{:016x}.{ext}", fnv64(&bytes));
+    write_atomic(&paths.sounds().join(&name), &bytes)?;
+    Ok(name)
+}
+
+pub fn sound_data_url(paths: &Paths, name: &str) -> Result<String, String> {
+    if !safe_file_name(name) {
+        return Err("Invalid file name".into());
+    }
+    let ext = Path::new(name).extension().and_then(|e| e.to_str()).map(|e| e.to_lowercase()).unwrap_or_default();
+    let mime = sound_mime(&ext).ok_or("Unknown sound type")?;
+    let bytes = read_limited(&paths.sounds().join(name), MAX_SOUND_BYTES)?;
+    Ok(format!("data:{mime};base64,{}", B64.encode(bytes)))
+}
+
+/// Deletes sounds no setting refers to any more.
+pub fn prune_sounds(paths: &Paths, keep: &[String]) {
+    let Ok(rd) = std::fs::read_dir(paths.sounds()) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !keep.contains(&name) {
             let _ = std::fs::remove_file(e.path());
         }
     }
@@ -1640,6 +1726,57 @@ mod tests {
         delete_theme(&p, "one").unwrap();
         assert!(list_themes(&p).is_empty());
         assert!(delete_theme(&p, "../x").is_err());
+    }
+
+    #[test]
+    fn theme_effects_are_optional_and_clamped() {
+        // a theme file from before the effects existed still loads, with neutral effects
+        let old = clean_theme(&theme("old")).unwrap();
+        assert_eq!(old["effects"]["shadow"], "none");
+        assert_eq!(old["effects"]["borderWidth"], 1.0);
+        let mut t = theme("fx");
+        t["effects"] = json!({ "shadow": "strong", "borderWidth": 9, "glassBlur": -4, "gradients": 55.4, "junk": true });
+        let c = clean_theme(&t).unwrap();
+        assert_eq!(c["effects"]["shadow"], "strong");
+        assert_eq!(c["effects"]["borderWidth"], 3.0);
+        assert_eq!(c["effects"]["glassBlur"], 0.0);
+        assert_eq!(c["effects"]["gradients"], 55.0);
+        assert!(c["effects"].get("junk").is_none());
+        t["effects"]["shadow"] = json!("evil");
+        assert_eq!(clean_theme(&t).unwrap()["effects"]["shadow"], "none");
+    }
+
+    #[test]
+    fn new_settings_get_defaults_and_keep_user_values() {
+        let mut v = defaults();
+        v["appearance"].as_object_mut().unwrap().remove("customCss");
+        v["appearance"].as_object_mut().unwrap().remove("schedule");
+        v["sidebar"].as_object_mut().unwrap().remove("position");
+        v.as_object_mut().unwrap().remove("sounds");
+        v["appearance"]["borderWidth"] = json!(3);
+        let m = merge_defaults(&v, &defaults());
+        assert_eq!(m["appearance"]["customCss"], "");
+        assert_eq!(m["appearance"]["schedule"]["from"], "07:00");
+        assert_eq!(m["sidebar"]["position"], "left");
+        assert_eq!(m["sounds"]["click"]["kind"], "none");
+        assert_eq!(m["appearance"]["borderWidth"], 3);
+    }
+
+    #[test]
+    fn sounds_import_read_and_prune() {
+        let p = tmp("sounds");
+        let src = p.root.join("ding.wav");
+        std::fs::write(&src, b"RIFFfake").unwrap();
+        let name = import_sound(&p, &src).unwrap();
+        assert!(name.starts_with("snd-") && name.ends_with(".wav"));
+        assert_eq!(import_sound(&p, &src).unwrap(), name); // same content, same file
+        assert!(sound_data_url(&p, &name).unwrap().starts_with("data:audio/wav;base64,"));
+        assert!(sound_data_url(&p, "../x.wav").is_err());
+        let txt = p.root.join("a.txt");
+        std::fs::write(&txt, b"x").unwrap();
+        assert!(import_sound(&p, &txt).is_err());
+        prune_sounds(&p, &["other.wav".to_string()]);
+        assert!(sound_data_url(&p, &name).is_err());
     }
 
     #[test]

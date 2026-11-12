@@ -256,6 +256,12 @@ function fillExtraOptions() {
   const m = peekMeta(i.id);
   $('#kAccentOn').checked = !!m.accent;
   $('#kAccent').value = m.accent || activeTheme().colors.accent;
+  const look = m.look || {};
+  $('#kLookOn').checked = !!look.on;
+  $('#kLookA').value = HEX6.test(look.a) ? look.a : activeTheme().colors.accent;
+  $('#kLookB').value = HEX6.test(look.b) ? look.b : activeTheme().colors.bg;
+  $('#kLookPage').checked = !!look.page;
+  $('#kPlayStyle').value = ['solid', 'gradient', 'outline', 'pill'].includes(m.playStyle) ? m.playStyle : 'default';
   renderTagEditor();
   $('#kMenu').value = ['on', 'off'].includes(m.menuTheme) ? m.menuTheme : 'default';
 }
@@ -285,6 +291,22 @@ function saveAccentChoice() {
   decorateMHeader(M.inst);
   renderLibrary();
 }
+function saveLookChoice() {
+  const m = instMeta(M.inst.id);
+  if ($('#kLookOn').checked || $('#kLookPage').checked) {
+    m.look = { on: $('#kLookOn').checked, a: $('#kLookA').value, b: $('#kLookB').value, page: $('#kLookPage').checked };
+  } else delete m.look;
+  const ps = $('#kPlayStyle').value;
+  if (ps === 'default') delete m.playStyle; else m.playStyle = ps;
+  saveSettingsSoon();
+  decorateMHeader(M.inst);
+  renderLibrary();
+}
+$('#kLookOn').onchange = saveLookChoice;
+$('#kLookPage').onchange = saveLookChoice;
+$('#kLookA').oninput = () => { $('#kLookOn').checked = true; saveLookChoice(); };
+$('#kLookB').oninput = () => { $('#kLookOn').checked = true; saveLookChoice(); };
+$('#kPlayStyle').onchange = saveLookChoice;
 $('#kAccentOn').onchange = saveAccentChoice;
 $('#kAccent').oninput = () => { $('#kAccentOn').checked = true; saveAccentChoice(); };
 wireRam();

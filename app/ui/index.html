@@ -32,6 +32,14 @@
         <div class="tab-head"><h3 class="home-h">Popular modpacks</h3><button class="m-btn" id="homeMore">Discover more</button></div>
         <div class="list" id="homePacks"><p class="note">Loading…</p></div>
       </div>
+      <div class="home-block" data-section="favinst">
+        <div class="tab-head"><h3 class="home-h">Favorite instances</h3></div>
+        <div class="list" id="homeFavs"></div>
+      </div>
+      <div class="home-block" data-section="stats">
+        <div class="tab-head"><h3 class="home-h">This week</h3><button class="m-btn" id="homeStatsMore">All statistics</button></div>
+        <div class="home-stats" id="homeStats"></div>
+      </div>
       </div>
     </section>
 
@@ -328,6 +336,9 @@
           <div class="panel">
             <h3>Look and tags</h3>
             <label class="check"><input type="checkbox" id="kAccentOn"> Own accent color <input type="color" id="kAccent"></label>
+            <label class="check"><input type="checkbox" id="kLookOn"> Own banner gradient <input type="color" id="kLookA"> <input type="color" id="kLookB"></label>
+            <label class="check"><input type="checkbox" id="kLookPage"> Tint the whole instance page</label>
+            <label>Play button style <select id="kPlayStyle"><option value="default">Use the launcher setting</option><option value="solid">Solid</option><option value="gradient">Gradient</option><option value="outline">Outline</option><option value="pill">Pill</option></select></label>
             <label>Tags <div class="tag-edit" id="kTags"></div></label>
             <input id="kTagInput" maxlength="20" placeholder="Add a tag and press Enter">
             <div class="sugg" id="kSugg"></div>
@@ -445,6 +456,12 @@
       <label>Density <select id="teDensity"><option value="compact">Compact</option><option value="comfortable">Comfortable</option><option value="spacious">Spacious</option></select></label>
       <label>Font <select id="teFont"></select></label>
     </div>
+    <div class="te-grid">
+      <label>Shadows <select id="teShadow"><option value="none">None</option><option value="soft">Soft</option><option value="strong">Strong</option></select></label>
+      <label>Border width <input type="range" id="teBorder" min="0" max="3"></label>
+      <label>Glass blur <input type="range" id="teGlass" min="0" max="30"></label>
+      <label>Gradients <input type="range" id="teGrad" min="0" max="100"></label>
+    </div>
     <div class="te-preview"><button class="primary">Play</button><button>Button</button><span class="chip">1.21</span><span class="tag">Survival</span><span class="note">Live preview: this window and the launcher behind it use the draft.</span></div>
     <div class="row"><button id="teCancel">Cancel</button><button class="primary" id="teSave">Save theme</button></div>
   </div>
@@ -559,6 +576,7 @@
 <script src="i18n.js"></script>
 <script src="i18n.de.js"></script>
 <script src="settings.js"></script>
+<script src="sounds.js"></script>
 <script src="feed.js"></script>
 <script src="app.js"></script>
 <script src="library.js"></script>

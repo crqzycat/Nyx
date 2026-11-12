@@ -22,8 +22,8 @@ function promptDialog(title, value = '') {
   });
 }
 
-// Keeps known ids in their saved order and appends new ones (visible).
-function normalizeList(list, ids) {
+// Keeps known ids in their saved order and appends new ones (visible, unless listed in `off`).
+function normalizeList(list, ids, off = []) {
   const out = [];
   for (const e of Array.isArray(list) ? list : []) if (ids.includes(e.id) && !out.some((o) => o.id === e.id)) out.push({ id: e.id, visible: e.visible !== false });
   // entries added in a newer version go behind their predecessor in the default order
@@ -34,7 +34,7 @@ function normalizeList(list, ids) {
       const p = out.findIndex((o) => o.id === ids[j]);
       if (p >= 0) { at = p + 1; break; }
     }
-    out.splice(at, 0, { id, visible: true });
+    out.splice(at, 0, { id, visible: !off.includes(id) });
   });
   return out;
 }
@@ -422,9 +422,13 @@ function showCtx(x, y, i) {
 }
 
 // ---------- home layout ----------
+// Home blocks. The two newer ones start hidden so the home page of existing users does not change.
+const HOME_IDS = ['recent', 'updates', 'packs', 'favinst', 'stats'];
+const HOME_OFF = ['favinst', 'stats'];
+
 function applyHomeLayout() {
   const box = $('#homeBlocks');
-  for (const s of normalizeList(S.data.home.sections, ['recent', 'updates', 'packs'])) {
+  for (const s of normalizeList(S.data.home.sections, HOME_IDS, HOME_OFF)) {
     const n = box.querySelector(`[data-section="${s.id}"]`);
     if (!n) continue;
     n.style.display = s.visible ? '' : 'none';
@@ -457,9 +461,21 @@ function decorateMHeader(i) {
   const page = $('#tab-mdetail');
   for (const k of ['--accent', '--accent2', '--accent-dark', '--on-accent']) page.style.removeProperty(k);
   if (m.accent) setVars(accentVars(m.accent), page);
+  const look = validLook(m.look);
+  page.style.backgroundImage = look && look.page
+    ? `linear-gradient(135deg, color-mix(in srgb, ${look.a} 16%, transparent), color-mix(in srgb, ${look.b} 16%, transparent))` : '';
+  const play = $('#mPlay');
+  if (play) {
+    for (const c of [...play.classList]) if (c.startsWith('pbi-')) play.classList.remove(c);
+    if (['solid', 'gradient', 'outline', 'pill'].includes(m.playStyle)) play.classList.add('pbi-' + m.playStyle);
+  }
   const header = document.querySelector('.m-header');
   header.querySelector('.m-bannerbg')?.remove();
-  if (S.data.appearance.background.instanceBanner && icons[i.id]) {
+  if (look && look.on) {
+    const bg = el('div', { className: 'm-bannerbg' });
+    bg.style.backgroundImage = `linear-gradient(135deg, ${look.a}, ${look.b})`;
+    header.prepend(bg);
+  } else if (S.data.appearance.background.instanceBanner && icons[i.id]) {
     const bg = el('div', { className: 'm-bannerbg' });
     bg.style.backgroundImage = `url("${icons[i.id]}")`;
     header.prepend(bg);
