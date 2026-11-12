@@ -99,7 +99,16 @@ async function loadIcons() {
   } catch (e) { /* ignore */ }
 }
 
+const HEX6 = /^#[0-9a-f]{6}$/i;
+
+// The own gradient of an instance, or null when it is off or its colors are not plain #rrggbb values.
+function validLook(l) {
+  return l && l.on && HEX6.test(l.a) && HEX6.test(l.b) ? { on: true, a: l.a, b: l.b, page: !!l.page } : null;
+}
+
 function coverCss(id) {
+  const look = validLook(peekMeta(id).look);
+  if (look && !icons[id]) return `background:linear-gradient(135deg, ${look.a}, ${look.b})`;
   return icons[id] ? `background:#000 center / cover no-repeat url("${icons[id]}")` : coverStyle(id);
 }
 
@@ -429,12 +438,16 @@ function showCrash(id, name, code) {
   };
 }
 
+const soundStarted = new Set(); // instances whose start sound already played
+
 listen('status', (e) => {
   const { id, state, message, crashed, code } = e.payload;
   const name = instName(id);
   if ($('#loginDialog').open) $('#loginDialog').close();
-  if (state === 'installing') setStatus(t('{0}: Checking files…', [name]));
-  if (state === 'running') { games[id] = 'running'; setStatus(t('{0} is running', [name])); onGameRunning(id); }
+  if (state === 'installing') { setStatus(t('{0}: Checking files…', [name])); if (!soundStarted.has(id)) { soundStarted.add(id); playSound('launch'); } }
+  if (state === 'running') { games[id] = 'running'; setStatus(t('{0} is running', [name])); onGameRunning(id); playSound('ready'); }
+  if (state === 'exited' || state === 'error') soundStarted.delete(id);
+  if (state === 'exited' && crashed) playSound('crash');
   if (state === 'exited') { delete games[id]; if (crashed) showCrash(id, name, code); else setStatus(t('{0} closed', [name])); onGameExited(id, name, crashed, code); }
   if (state === 'error') { delete games[id]; setStatus(t('{0}: {1}', [name, message]), true); }
   if (state !== 'installing' && !anyStarting()) $('#bar').style.display = 'none';
@@ -1748,14 +1761,16 @@ const installModpackFrom = (h) => runImport(t('Downloading {0}…', [h.title]), 
 // ---------- Home ----------
 let homePacksLoaded = false;
 
-const homeVisible = (id) => (S.data.home.sections.find((s) => s.id === id) || { visible: true }).visible;
+const homeVisible = (id) => (S.data.home.sections.find((s) => s.id === id) || { visible: !HOME_OFF.includes(id) }).visible;
 
 async function loadHome() {
   applyHomeLayout();
-  if (homeVisible('recent')) {
-    let list = [];
+  let list = [];
+  if (homeVisible('recent') || homeVisible('favinst') || homeVisible('stats')) {
     try { list = await invoke('list_instances'); } catch (e) { /* ignore */ }
     await loadIcons();
+  }
+  if (homeVisible('recent')) {
     const count = Math.min(20, Math.max(1, +S.data.home.recentCount || 5));
     const recent = [...list].sort((a, b) => (b.last_played || 0) - (a.last_played || 0)).slice(0, count);
     const box = $('#homeRecent');
@@ -1773,8 +1788,39 @@ async function loadHome() {
     }
     updateButtons();
   }
+  if (homeVisible('favinst')) renderHomeFavs(list);
+  if (homeVisible('stats')) loadHomeStats(list);
   if (homeVisible('packs')) loadHomePacks();
 }
+
+function renderHomeFavs(list) {
+  const box = $('#homeFavs');
+  const favs = list.filter((i) => peekMeta(i.id).favorite);
+  box.replaceChildren();
+  if (!favs.length) box.append(el('p', { className: 'note', textContent: 'Mark an instance as favorite in the library to see it here.' }));
+  for (const i of favs) {
+    names[i.id] = i.name;
+    box.append(el('div', { className: 'item', onclick: () => openDetail(i.id), style: 'cursor:pointer' },
+      el('div', { className: 'icon home-icon', style: coverCss(i.id), textContent: icons[i.id] ? '' : (i.name[0] || '?').toUpperCase() }),
+      el('div', { className: 'grow' },
+        el('div', { className: 't', textContent: i.name }),
+        el('div', { className: 'd', textContent: `${i.mc_version} · ${loaderLabel(i)}` })),
+      playButton(i.id)));
+  }
+  updateButtons();
+}
+
+async function loadHomeStats(list) {
+  let sessions = [];
+  try { sessions = await invoke('get_sessions'); } catch (e) { /* ignore */ }
+  const week = sessions.filter((s) => s.start >= Date.now() / 1000 - 7 * 86400);
+  const card = (v, k) => el('div', { className: 'stat-card' }, el('div', { className: 'v', textContent: v }), el('div', { className: 'k', textContent: k }));
+  $('#homeStats').replaceChildren(
+    card(fmtDur(week.reduce((a, s) => a + s.secs, 0)), 'Last 7 days'),
+    card(String(week.length), 'Sessions'),
+    card(fmtDur(list.reduce((a, i) => a + (i.played_secs || 0), 0)), 'Total playtime'));
+}
+$('#homeStatsMore').onclick = () => showTab('stats');
 
 async function loadHomePacks() {
   if (homePacksLoaded) return;

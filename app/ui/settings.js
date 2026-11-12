@@ -12,19 +12,23 @@ const DEFAULT_SETTINGS = {
     theme: 'nyx-violet', followSystem: false, accent: null,
     background: { type: 'none', value: '', gradient: { from: '#2a1458', to: '#0d0b14', angle: 135 }, blur: 12, panelOpacity: 0.85, instanceBanner: true },
     radius: 12, density: 'comfortable', fontFamily: 'system', customFont: '', fontSize: 14, uiScale: 1.0, animations: true, buttonStyle: '3d',
+    customCss: '', customCssEnabled: false, shadow: 'none', borderWidth: 1, glassBlur: 10, gradients: 0,
+    playButton: { style: 'solid', size: 'normal' },
+    schedule: { enabled: false, dayTheme: 'light', nightTheme: 'nyx-violet', from: '07:00', to: '19:00' },
   },
   library: { view: 'cards', cardSize: 220, cardFields: ['playtime', 'loader', 'version'], sortBy: 'lastPlayed', favoritesFirst: true, groups: [], order: [], tagFilter: '', showToolbar: false },
   sidebar: {
     items: [{ id: 'home', visible: true }, { id: 'instances', visible: true }, { id: 'discover', visible: true }, { id: 'skins', visible: true }, { id: 'stats', visible: true }, { id: 'servers', visible: true }, { id: 'settings', visible: true }],
-    iconsOnly: true, pinnedInstances: [],
+    iconsOnly: true, position: 'left', pinnedInstances: [],
   },
-  home: { sections: [{ id: 'recent', visible: true }, { id: 'updates', visible: true }, { id: 'packs', visible: true }], recentCount: 5, startTab: 'home' },
+  home: { sections: [{ id: 'recent', visible: true }, { id: 'updates', visible: true }, { id: 'packs', visible: true }, { id: 'favinst', visible: false }, { id: 'stats', visible: false }], recentCount: 5, startTab: 'home' },
   instancePage: { layout: 'modern', defaultTab: 'content', visibleTabs: ['content', 'worlds', 'screenshots', 'files', 'logs', 'options'], contentColumns: ['version'] },
   behavior: {
     onLaunch: 'keep', autoShowLogs: false, notifyOnExit: true, notifyOnCrash: true,
     updates: { checkOnStart: false, intervalHours: 0, autoUpdateMods: false, lastCheck: 0 },
     confirmDialogs: { delete: true, update: true },
   },
+  sounds: { enabled: false, volume: 0.6, click: { kind: 'none', file: '' }, launch: { kind: 'none', file: '' }, ready: { kind: 'none', file: '' }, crash: { kind: 'none', file: '' } },
   inGame: { menuTheme: true, colors: { bg: '#0d0b14', accent: '#8b5cf6' } },
   favorites: { items: [], onCreate: 'ask' },
   instanceSync: { source: '', categories: ['options', 'servers'], onCreate: 'ask', beforeLaunch: false },
@@ -192,8 +196,28 @@ async function loadThemes() {
 const systemDark = () => !window.matchMedia || window.matchMedia('(prefers-color-scheme: dark)').matches;
 
 // The theme that is actually shown right now
+function minutesOf(hhmm, fallback) {
+  const m = /^(\d\d):(\d\d)$/.exec(hhmm || '');
+  return m ? (+m[1]) * 60 + (+m[2]) : fallback;
+}
+
+// True between "day starts" and "night starts" (the range may wrap past midnight).
+function isDayNow(sch) {
+  const from = minutesOf(sch.from, 420), to = minutesOf(sch.to, 1140);
+  const d = new Date();
+  const now = d.getHours() * 60 + d.getMinutes();
+  return from <= to ? now >= from && now < to : now >= from || now < to;
+}
+
 function activeTheme() {
   const a = S.data.appearance;
+  const sch = a.schedule;
+  if (sch && sch.enabled) {
+    const id = isDayNow(sch) ? sch.dayTheme : sch.nightTheme;
+    if (id === 'system') return findTheme(systemDark() ? 'nyx-violet' : 'light');
+    const th = findTheme(id);
+    if (th) return th;
+  }
   if (a.followSystem || a.theme === 'system') return findTheme(systemDark() ? 'nyx-violet' : 'light');
   return findTheme(a.theme) || BUILTIN_THEMES[0];
 }
@@ -240,10 +264,53 @@ function applyAppearance() {
     '--font': fontStack(a),
   });
   syncInGameColors(theme, a);
+  setVars(effectVars(a));
+  applyPlayButton(a);
+  applySidebarPosition();
+  applyCustomCss();
   document.body.classList.toggle('flat', a.buttonStyle === 'flat');
   document.body.classList.toggle('no-anim', !a.animations);
   applyBackground();
   applyZoom();
+}
+
+// Shadows, border width, gradients. `fx` is the appearance object or the `effects` of a theme.
+const SHADOWS = { none: 'none', soft: '0 2px 10px rgba(0,0,0,.28)', strong: '0 8px 26px rgba(0,0,0,.5)' };
+const clampNum = (v, min, max, def) => (Number.isFinite(+v) ? Math.min(max, Math.max(min, +v)) : def);
+
+function effectVars(fx) {
+  const g = clampNum(fx.gradients, 0, 100, 0);
+  return {
+    '--bw': clampNum(fx.borderWidth, 0, 3, 1) + 'px',
+    '--card-shadow': SHADOWS[fx.shadow] || 'none',
+    '--grad-a': (g * 0.22).toFixed(1) + '%',
+    '--grad-btn': (g * 0.4).toFixed(1) + '%',
+  };
+}
+
+function applyPlayButton(a) {
+  const pb = a.playButton || {};
+  for (const x of ['solid', 'gradient', 'outline', 'pill']) document.body.classList.toggle('pb-' + x, pb.style === x);
+  for (const x of ['small', 'large']) document.body.classList.toggle('pbs-' + x, pb.size === x);
+}
+
+function applySidebarPosition() {
+  const pos = S.data.sidebar && S.data.sidebar.position;
+  document.body.dataset.nav = ['right', 'top', 'bottom'].includes(pos) ? pos : 'left';
+}
+
+// Remote URLs and @import are cut out, so a shared settings backup cannot make the launcher load anything from the web.
+function sanitizeCss(css) {
+  return String(css || '').slice(0, 100000)
+    .replace(/@import[^;{]*;?/gi, '/* @import blocked */')
+    .replace(/url\(\s*(['"]?)\s*(?:https?:)?\/\//gi, 'url($1about:blank#');
+}
+
+function applyCustomCss() {
+  let n = document.getElementById('userCss');
+  if (!n) { n = document.createElement('style'); n.id = 'userCss'; document.head.append(n); }
+  const a = S.data.appearance;
+  n.textContent = a.customCssEnabled ? sanitizeCss(a.customCss) : '';
 }
 
 // The in-game menu theme is built by the backend from these colours (the theme files live here in the page).
@@ -259,7 +326,8 @@ function syncInGameColors(theme, a) {
 let bgCache = { name: null, url: null };
 
 async function applyBackground() {
-  const b = S.data.appearance.background;
+  const b0 = S.data.appearance;
+  const b = b0.background;
   const fx = document.getElementById('bgfx');
   let css = '';
   if (b.type === 'image' && b.value) {
@@ -279,7 +347,8 @@ async function applyBackground() {
   fx.style.filter = blur ? `blur(${blur}px)` : '';
   fx.style.transform = blur ? 'scale(1.08)' : '';
   const opacity = Math.min(1, Math.max(0.2, +b.panelOpacity || 1));
-  setVars({ '--surface-a': on ? Math.round(opacity * 100) + '%' : '100%', '--glass': on ? '10px' : '0px' });
+  const glass = Math.min(30, Math.max(0, Number.isFinite(+b0.glassBlur) ? +b0.glassBlur : 10));
+  setVars({ '--surface-a': on ? Math.round(opacity * 100) + '%' : '100%', '--glass': on ? glass + 'px' : '0px' });
 }
 
 async function applyZoom() {
@@ -297,6 +366,15 @@ if (window.matchMedia) {
     if (S.data.appearance.followSystem || S.data.appearance.theme === 'system') applyAppearance();
   });
 }
+
+// With a schedule the theme has to change by itself when the time of day passes the limit.
+setInterval(() => {
+  const sch = S.data.appearance.schedule;
+  if (!sch || !sch.enabled) return;
+  const dlg = document.getElementById('themeDialog');
+  if (dlg && dlg.open) return;
+  if (activeTheme().id !== document.documentElement.dataset.theme) applyAppearance();
+}, 30000);
 
 function slugify(name) {
   const base = String(name).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 36);

@@ -1203,6 +1203,25 @@ fn get_background(ui: State<'_, UiState>, name: String) -> Result<String, String
     ui_settings::background_data_url(&ui.paths, &name)
 }
 
+/// Copies a custom sound into the settings folder. Returns the stored file name.
+#[tauri::command]
+fn import_sound(ui: State<'_, UiState>, path: String) -> Result<String, String> {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::import_sound(&ui.paths, std::path::Path::new(&path))
+}
+
+#[tauri::command]
+fn get_sound(ui: State<'_, UiState>, name: String) -> Result<String, String> {
+    ui_settings::sound_data_url(&ui.paths, &name)
+}
+
+/// Deletes stored sounds that are not in `keep`.
+#[tauri::command]
+fn prune_sounds(ui: State<'_, UiState>, keep: Vec<String>) {
+    let _g = ui.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+    ui_settings::prune_sounds(&ui.paths, &keep);
+}
+
 /// Deletes stored background images except `keep`.
 #[tauri::command]
 fn prune_backgrounds(ui: State<'_, UiState>, keep: String) {
@@ -1809,6 +1828,9 @@ fn main() {
             import_theme,
             export_theme,
             import_background,
+            import_sound,
+            get_sound,
+            prune_sounds,
             get_background,
             prune_backgrounds,
             export_backup,

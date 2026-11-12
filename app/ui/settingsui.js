@@ -26,6 +26,11 @@ const SET_PANEL_KW = {
   'New instances': 'ram memory speicher arbeitsspeicher xmx xms mb', 'Java': 'jvm jdk runtime laufzeit', 'Advanced': 'azure client id login erweitert',
   'Theme': 'design dunkel hell dark light system', 'Accent color': 'farbe akzent color', 'Background': 'hintergrund wallpaper bild blur gradient verlauf',
   'Fine tuning': 'schrift schriftart font größe zoom scale skalierung radius ecken dichte animationen',
+  'Scheduled theme': 'zeitplan automatisch tag nacht hell dunkel uhrzeit zeit',
+  'Effects': 'schatten rahmen glas blur verlauf gradient border shadow',
+  'Play button': 'spielen button knopf stil größe pille',
+  'Custom CSS': 'css stylesheet eigenes design code',
+  'Sounds': 'ton klang geräusche lautstärke audio klick musik',
   'Language': 'sprache deutsch english', 'Sidebar': 'seitenleiste navigation menü icons', 'Home': 'start startseite',
   'Search results': 'suche scrollen seiten discover', 'Library': 'bibliothek instanzen sortierung gruppen ansicht',
   'Instance page': 'instanz seite tabs layout', 'Game start': 'spielstart minimieren verstecken logs absturz crash',
@@ -204,10 +209,10 @@ function rangeCtl(label, path, { min, max, step = 1, fmt = (v) => v, live = true
 }
 
 // Reorderable list with a visibility switch for each entry.
-function orderList(path, ids, labelOf, { locked = [], after } = {}) {
+function orderList(path, ids, labelOf, { locked = [], after, off = [] } = {}) {
   const box = el('div', { className: 'orderlist' });
   const render = () => {
-    const list = normalizeList(getPath(path), ids);
+    const list = normalizeList(getPath(path), ids, off);
     setPath(path, list);
     box.replaceChildren(...list.map((e, k) => {
       const lock = locked.includes(e.id);
@@ -301,13 +306,45 @@ function buildAppearance(box) {
     swCtl('Animations', 'appearance.animations', reapply),
     selCtl('Buttons', 'appearance.buttonStyle', [['3d', '3D'], ['flat', 'Flat']], reapply));
 
+  // theme by time of day
+  const themeOpts = [...allThemes().map((th) => [th.id, th.name]), ['system', tr('System')]];
+  const timeIn = (key) => el('input', { type: 'time', value: a().schedule[key], onchange: (e) => { if (/^\d\d:\d\d$/.test(e.target.value)) { setCfg(`appearance.schedule.${key}`, e.target.value); reapply(); } } });
+  const schedPanel = panel('Scheduled theme',
+    swCtl('Switch theme by time of day', 'appearance.schedule.enabled', () => { reapply(); rebuild(); }, 'Replaces the selected theme while it is on. Accent color and fine tuning stay as they are.'));
+  if (a().schedule.enabled) {
+    schedPanel.append(selCtl('Day theme', 'appearance.schedule.dayTheme', themeOpts, reapply), selCtl('Night theme', 'appearance.schedule.nightTheme', themeOpts, reapply),
+      ctl('Day starts', timeIn('from')), ctl('Night starts', timeIn('to')));
+  }
+
+  const fxPanel = panel('Effects',
+    selCtl('Shadows', 'appearance.shadow', [['none', 'None'], ['soft', 'Soft'], ['strong', 'Strong']], reapply),
+    rangeCtl('Border width', 'appearance.borderWidth', { min: 0, max: 3, fmt: (v) => v + ' px' }, reapply),
+    rangeCtl('Gradients', 'appearance.gradients', { min: 0, max: 100, step: 5, fmt: (v) => v + ' %' }, reapply));
+  if (bg().type !== 'none') fxPanel.append(rangeCtl('Glass blur', 'appearance.glassBlur', { min: 0, max: 30, fmt: (v) => v + ' px' }, reapply));
+
+  const pbPanel = panel('Play button',
+    selCtl('Style', 'appearance.playButton.style', [['solid', 'Solid'], ['gradient', 'Gradient'], ['outline', 'Outline'], ['pill', 'Pill']], reapply),
+    selCtl('Size', 'appearance.playButton.size', [['small', 'Small'], ['normal', 'Normal'], ['large', 'Large']], reapply));
+
+  const cssBox = el('textarea', { className: 'css-edit', rows: 10, spellcheck: false, value: a().customCss, placeholder: ':root { --accent: #22c55e; }\n.card { border-style: dashed; }' });
+  let cssTimer = null;
+  cssBox.oninput = () => { clearTimeout(cssTimer); cssTimer = setTimeout(() => { setCfg('appearance.customCss', cssBox.value.slice(0, 100000)); applyCustomCss(); }, 250); };
+  const setCss = (text) => { cssBox.value = text; setCfg('appearance.customCss', text); applyCustomCss(); };
+  const cssPanel = panel('Custom CSS',
+    swCtl('Use custom CSS', 'appearance.customCssEnabled', reapply, 'Applied on top of everything else, live while you type. Remote URLs and @import are blocked.'),
+    cssBox,
+    el('div', { className: 'note', textContent: 'Variables: --bg --panel --card --line --text --dim --accent --danger' }),
+    el('div', { className: 'o-icon-btns' },
+      el('button', { textContent: 'Insert example', onclick: () => setCss('/* Example: green accent and dashed cards */\n:root { --accent: #22c55e; --accent2: #4ade80; --accent-dark: #15803d; }\n.card, .item { border-style: dashed; }\n') }),
+      el('button', { textContent: 'Clear', onclick: () => setCss('') })));
+
   box.replaceChildren(
     panel('Theme', cards, el('div', { className: 'o-icon-btns' },
       el('button', { className: 'primary', textContent: 'New theme', onclick: () => openThemeEditor(null) }),
       el('button', { textContent: 'Import theme…', onclick: importThemeFile }))),
     panel('Accent color', swatches, ctl('Custom color', pick),
       el('div', {}, el('button', { textContent: 'Use theme color', onclick: () => { setCfg('appearance.accent', null); reapply(); rebuild(); } }))),
-    bgPanel, fine);
+    schedPanel, bgPanel, fine, fxPanel, pbPanel, cssPanel);
 }
 
 function selectTheme(id) {
@@ -317,7 +354,10 @@ function selectTheme(id) {
     a.theme = id;
     a.followSystem = false;
     const th = THEMES.custom.find((x) => x.id === id);
-    if (th) { a.radius = th.radius; a.density = th.density; a.fontFamily = th.font; }
+    if (th) {
+      a.radius = th.radius; a.density = th.density; a.fontFamily = th.font;
+      if (th.effects) Object.assign(a, { shadow: th.effects.shadow, borderWidth: th.effects.borderWidth, glassBlur: th.effects.glassBlur, gradients: th.effects.gradients });
+    }
   }
   saveSettingsSoon();
   applyAppearance();
@@ -355,13 +395,16 @@ let editing = null;
 function themeFromEditor() {
   const colors = {};
   for (const [k] of COLOR_FIELDS) colors[k] = $('#te_' + k).value;
-  return { ...editing.theme, name: $('#teName').value.trim() || 'My theme', base: $('#teBase').value, colors, radius: +$('#teRadius').value, density: $('#teDensity').value, font: $('#teFont').value };
+  return { ...editing.theme, name: $('#teName').value.trim() || 'My theme', base: $('#teBase').value, colors, radius: +$('#teRadius').value, density: $('#teDensity').value, font: $('#teFont').value,
+    effects: { shadow: $('#teShadow').value, borderWidth: +$('#teBorder').value, glassBlur: +$('#teGlass').value, gradients: +$('#teGrad').value } };
 }
 
 function previewEditor() {
   const th = themeFromEditor();
   applyTheme(th, { ...S.data.appearance, accent: null });
   setVars({ '--rs': String(th.radius / 12), '--d': String(DENSITY[th.density] || 1), '--font': FONT_STACKS[th.font] || FONT_STACKS.system });
+  setVars(effectVars(th.effects));
+  if (document.body.classList.contains('has-bg')) setVars({ '--glass': clampNum(th.effects.glassBlur, 0, 30, 10) + 'px' });
 }
 
 function openThemeEditor(theme) {
@@ -373,9 +416,15 @@ function openThemeEditor(theme) {
   $('#teDensity').value = base.density || S.data.appearance.density;
   $('#teFont').replaceChildren(...Object.keys(FONT_STACKS).map((k) => el('option', { value: k, textContent: { system: 'System', sans: 'Sans-serif', serif: 'Serif', mono: 'Monospace', rounded: 'Rounded' }[k] })));
   $('#teFont').value = base.font || 'system';
+  const a0 = S.data.appearance;
+  const fx = base.effects || { shadow: a0.shadow, borderWidth: a0.borderWidth, glassBlur: a0.glassBlur, gradients: a0.gradients };
+  $('#teShadow').value = fx.shadow || 'none';
+  $('#teBorder').value = fx.borderWidth ?? 1;
+  $('#teGlass').value = fx.glassBlur ?? 10;
+  $('#teGrad').value = fx.gradients ?? 0;
   $('#teColors').replaceChildren(...COLOR_FIELDS.map(([k, label]) => el('label', { className: 'c' }, el('span', { textContent: label }),
     el('input', { type: 'color', id: 'te_' + k, value: expandHex(base.colors[k]), oninput: previewEditor }))));
-  for (const id of ['#teBase', '#teRadius', '#teDensity', '#teFont']) $(id).oninput = previewEditor;
+  for (const id of ['#teBase', '#teRadius', '#teDensity', '#teFont', '#teShadow', '#teBorder', '#teGlass', '#teGrad']) $(id).oninput = previewEditor;
   previewEditor();
   $('#themeDialog').showModal();
 }
@@ -390,7 +439,7 @@ $('#themeDialog').addEventListener('cancel', () => { editing = null; setTimeout(
 
 $('#teSave').onclick = async () => {
   const th = themeFromEditor();
-  const out = { format: 'nyx-theme', version: 1, id: editing.theme.id || uniqueThemeId(th.name), name: th.name, base: th.base, colors: th.colors, radius: th.radius, density: th.density, font: th.font };
+  const out = { format: 'nyx-theme', version: 1, id: editing.theme.id || uniqueThemeId(th.name), name: th.name, base: th.base, colors: th.colors, radius: th.radius, density: th.density, font: th.font, effects: th.effects };
   try {
     const saved = await invoke('save_theme', { theme: out });
     await loadThemes();
@@ -437,12 +486,13 @@ function buildInterface(box) {
     panel('Language', lang),
     panel('Sidebar',
       swCtl('Icons only', 'sidebar.iconsOnly', rebuildNav, 'Turn off to show labels under the icons.'),
+      selCtl('Position', 'sidebar.position', [['left', tr('Left')], ['right', tr('Right')], ['top', tr('Top')], ['bottom', tr('Bottom')]], applySidebarPosition),
       orderList('sidebar.items', NAV_IDS, (id) => tr(NAV[id].label), { locked: ['settings'], after: rebuildNav }),
       el('div', { className: 'note', textContent: 'Pin instances from the right-click menu in the library.' })),
     panel('Home',
       selCtl('Start page', 'home.startTab', startTabs.map(([v, l]) => [v, tr(l)])),
       rangeCtl('Recently played', 'home.recentCount', { min: 1, max: 20, fmt: (v) => String(v) }, () => {}),
-      orderList('home.sections', ['recent', 'updates', 'packs'], (id) => tr({ recent: 'Jump back in', updates: 'Updates', packs: 'Popular modpacks' }[id]), { after: applyHomeLayout })));
+      orderList('home.sections', HOME_IDS, (id) => tr({ recent: 'Jump back in', updates: 'Updates', packs: 'Popular modpacks', favinst: 'Favorite instances', stats: 'This week' }[id]), { after: applyHomeLayout, off: HOME_OFF })));
 }
 
 function buildLibrarySettings(box) {
@@ -468,6 +518,58 @@ const MTAB_LABELS = { content: 'Content', worlds: 'Worlds', screenshots: 'Screen
 // ---------- behavior ----------
 const INTERVALS = [[0, 'Off'], [6, 'Every 6 hours'], [12, 'Every 12 hours'], [24, 'Every day'], [168, 'Every week']];
 
+const SOUND_LABELS = { click: 'Button clicks', launch: 'Game starts', ready: 'Game is ready', crash: 'Game crashed' };
+const SOUND_KINDS = [['none', 'None'], ['tick', 'Tick'], ['pop', 'Pop'], ['chime', 'Chime'], ['ding', 'Ding'], ['sweep', 'Sweep'], ['fanfare', 'Fanfare'], ['low', 'Low tone'], ['custom', 'Own file…']];
+
+// Stored sound files that no event uses any more are deleted.
+function pruneSounds() {
+  const keep = SOUND_EVENTS.map((ev) => S.data.sounds[ev]).filter((x) => x.kind === 'custom' && x.file).map((x) => x.file);
+  invoke('prune_sounds', { keep }).catch(() => {});
+  forgetCustomSounds();
+}
+
+async function chooseSound(ev) {
+  let path = null;
+  try { path = await window.__TAURI__.dialog.open({ multiple: false, filters: [{ name: 'Sound', extensions: ['mp3', 'wav', 'ogg', 'oga', 'flac', 'm4a'] }] }); } catch (e) { setStatus(String(e), true); return false; }
+  if (!path) return false;
+  try {
+    const file = await invoke('import_sound', { path });
+    S.data.sounds[ev] = { kind: 'custom', file, name: String(path).split(/[\\/]/).pop() };
+    saveSettingsSoon();
+    pruneSounds();
+    return true;
+  } catch (e) { setStatus(String(e), true); return false; }
+}
+
+function buildSoundsPanel(rebuild) {
+  const rows = SOUND_EVENTS.map((ev) => {
+    const slot = S.data.sounds[ev];
+    const sel = el('select', {}, ...SOUND_KINDS.map(([v, l]) => el('option', { value: v, textContent: l })));
+    sel.value = slot.kind;
+    sel.onchange = async () => {
+      if (sel.value === 'custom') {
+        if (!(await chooseSound(ev))) { sel.value = S.data.sounds[ev].kind; return; }
+      } else {
+        S.data.sounds[ev] = { kind: sel.value, file: '' };
+        saveSettingsSoon();
+        pruneSounds();
+      }
+      playSound(ev, true);
+      rebuild();
+    };
+    const test = el('button', { textContent: '▶', title: 'Test', onclick: () => playSound(ev, true) });
+    test.dataset.nosound = '1';
+    const parts = [sel, test];
+    if (slot.kind === 'custom') parts.push(el('button', { textContent: 'Change…', onclick: async () => { if (await chooseSound(ev)) { playSound(ev, true); rebuild(); } } }));
+    return ctl(SOUND_LABELS[ev], el('div', { className: 'o-icon-btns' }, ...parts), slot.kind === 'custom' && slot.name ? slot.name : undefined);
+  });
+  return panel('Sounds',
+    swCtl('Play sounds', 'sounds.enabled', () => {}),
+    rangeCtl('Volume', 'sounds.volume', { min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + ' %', live: false }, () => playSound('click', true)),
+    ...rows,
+    el('div', { className: 'note', textContent: 'Own files: MP3, WAV, OGG, FLAC or M4A, up to 6 MB. They are copied into the Nyx settings folder.' }));
+}
+
 function buildBehavior(box) {
   const intervalSel = el('select', { onchange: (e) => { setCfg('behavior.updates.intervalHours', +e.target.value); scheduleUpdateChecks(); } },
     ...INTERVALS.map(([v, l]) => el('option', { value: v, textContent: l })));
@@ -484,6 +586,7 @@ function buildBehavior(box) {
         'Gives the Minecraft title screen the launcher look: night sky background, NYX logo and buttons in your accent color.'),
       menuPreview(),
       el('div', { className: 'note', textContent: 'A resource pack is created in the instance folder when the game starts and sits below your own packs. Buttons and option screens need Minecraft 1.20.2 or newer, older versions only get the background and logo. A custom layout of the menu is not possible with a resource pack. Single instances can differ: see Options of the instance.' })),
+    buildSoundsPanel(() => buildBehavior(box)),
     panel('Updates',
       swCtl('Check for updates on start', 'behavior.updates.checkOnStart'),
       ctl('Check regularly', intervalSel),
