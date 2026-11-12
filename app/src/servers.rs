@@ -330,8 +330,15 @@ fn system_java_candidates() -> Vec<PathBuf> {
             }
         }
     } else {
-        roots.push(PathBuf::from("/usr/lib/jvm"));
-        roots.push(PathBuf::from("/Library/Java/JavaVirtualMachines"));
+        for r in ["/usr/lib/jvm", "/usr/lib64/jvm", "/usr/java", "/opt/java", "/opt/jdk", "/opt/jdks", "/Library/Java/JavaVirtualMachines"] {
+            roots.push(PathBuf::from(r));
+        }
+        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+            roots.push(home.join(".sdkman/candidates/java")); // SDKMAN
+            roots.push(home.join(".jdks")); // IntelliJ downloads
+            roots.push(home.join(".local/share/mise/installs/java"));
+            roots.push(home.join(".asdf/installs/java"));
+        }
     }
     for r in roots {
         if let Ok(rd) = std::fs::read_dir(&r) {
