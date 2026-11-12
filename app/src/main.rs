@@ -78,6 +78,36 @@ impl Drop for EnvGuard {
     }
 }
 
+/// Opens a folder or an address with the system default (`explorer` on Windows, `open` on macOS,
+/// `xdg-open` on Linux). Returns a readable error when no opener is available.
+fn open_with_system(target: &std::ffi::OsStr) -> Result<(), String> {
+    let opener = if cfg!(windows) {
+        "explorer"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let mut c = std::process::Command::new(opener);
+    c.arg(target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    match c.spawn() {
+        Ok(mut child) => {
+            // reap the child in the background so no zombie stays behind
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(format!("Could not open it: \"{opener}\" is not installed"))
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Runs a pre- or post-launch command in the game folder (`cmd /C` on Windows, `sh -c` elsewhere).
 async fn run_hook(
     cmd: &str,
@@ -266,14 +296,7 @@ async fn open_folder(state: State<'_, AppState>, id: String) -> Result<(), Strin
     let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
     let dir = instance.game_dir(&state.dirs);
     std::fs::create_dir_all(&dir).map_err(err)?;
-    let opener = if cfg!(windows) {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    std::process::Command::new(opener).arg(&dir).spawn().map_err(err)?;
+    open_with_system(dir.as_os_str())?;
     Ok(())
 }
 
@@ -826,14 +849,7 @@ fn open_url(url: String) -> Result<(), String> {
     if !ALLOWED.iter().any(|p| url.starts_with(p)) || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("This address is not allowed".into());
     }
-    let opener = if cfg!(windows) {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    std::process::Command::new(opener).arg(&url).spawn().map_err(err)?;
+    open_with_system(std::ffi::OsStr::new(&url))?;
     Ok(())
 }
 
@@ -1658,14 +1674,7 @@ async fn server_open_folder(srv: Srv<'_>, id: String, sub: Option<String>) -> Re
         dir = dir.join(sub);
     }
     std::fs::create_dir_all(&dir).map_err(err)?;
-    let opener = if cfg!(windows) {
-        "explorer"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    std::process::Command::new(opener).arg(&dir).spawn().map_err(err)?;
+    open_with_system(dir.as_os_str())?;
     Ok(())
 }
 
