@@ -1,22 +1,28 @@
-NYX - ANLEITUNG FÜR NEUE VERSIONEN
-=================================
+NYX - ANLEITUNG FÜR NEUE VERSIONEN (Windows und Linux)
+======================================================
 
 Diese Datei beschreibt, wie eine neue Nyx-Version gebaut, signiert und
-veröffentlicht wird, inklusive Auto-Updater. Sie kann an andere KI-Assistenten
-weitergegeben werden. Der private Schlüssel steht NICHT hier und darf auch
-nie hier hinein.
+veröffentlicht wird, für Windows und Linux, inklusive Auto-Updater. Sie kann an
+andere KI-Assistenten weitergegeben werden. Der private Schlüssel steht NICHT
+hier und darf auch nie hier hinein.
 
 
 PROJEKT UND PFADE
 -----------------
 Launcher-Projekt:       C:\Users\crqzycat\Documents\Nyx
 Launcher-Konfiguration: C:\Users\crqzycat\Documents\Nyx\app\tauri.conf.json
+Linux-Konfiguration:    C:\Users\crqzycat\Documents\Nyx\app\tauri.linux.conf.json
+                        (setzt auf Linux das Bundle-Ziel "appimage")
 Launcher-Version:       C:\Users\crqzycat\Documents\Nyx\app\Cargo.toml
-Build-Ausgabe:          C:\Users\crqzycat\Documents\Nyx\target\release\bundle\
+Build-Ausgabe Windows:  C:\Users\crqzycat\Documents\Nyx\target\release\bundle\
+Build-Ausgabe Linux:    C:\Users\crqzycat\Documents\Nyx\target\release\bundle\appimage\
+                        (dorthin kopieren, nachdem der Linux-Build in WSL fertig ist)
 Release-Skript:         C:\Users\crqzycat\Documents\Nyx\tools\make-latest.ps1
-Website lokal:          Web-Nyx (Ordner mit index.html, css, js, legal, download)
+Website lokal:          Web-Nyx (Ordner mit index.html, css, js, legal, defender, download)
 Website online:         https://nyx-launcher.at (Hosting: ALL-INKL, Upload per FTP)
 Update-Datei online:    https://nyx-launcher.at/latest.json
+Linux-Build-Umgebung:   WSL, Ubuntu-24.04. Projektkopie unter ~/Nyx (kein Zugriff
+                        auf /mnt/c für den Build, nur für Kopieren der Ergebnisse)
 
 Schlüssel (liegen unter C:\Users\crqzycat\.tauri\):
   nyx2.key        = PRIVATER Schlüssel, aktuell gültig. Nie teilen, nie hochladen.
@@ -24,6 +30,8 @@ Schlüssel (liegen unter C:\Users\crqzycat\.tauri\):
   nyx2.key.pub    = öffentlicher Schlüssel, steht in tauri.conf.json bei "pubkey".
   nyx.key(.pub)   = ALTER Schlüssel. Nicht mehr verwenden (sein privater Teil
                     stand einmal im Chat). Nicht zum Signieren benutzen.
+Gleicher Schlüssel für Windows und Linux. Die Signatur prüft der Updater auf
+beiden Plattformen mit demselben pubkey.
 
 
 EINMALIG SCHON ERLEDIGT (nur zur Info)
@@ -34,7 +42,10 @@ EINMALIG SCHON ERLEDIGT (nur zur Info)
 - index.html (Launcher): <script src="updater.js"></script> vor boot.js
 - tauri.conf.json: createUpdaterArtifacts, plugins.updater mit pubkey, endpoint
   https://nyx-launcher.at/latest.json, installMode passive
-- tools\make-latest.ps1 liegt im Projekt
+- tools\make-latest.ps1 liegt im Projekt (Version mit Linux-Unterstützung,
+  siehe Schritt 3)
+- Linux-Einrichtung in WSL: Pakete, Rust und tauri-cli installiert,
+  Projektkopie unter ~/Nyx
 
 
 NEUE VERSION VERÖFFENTLICHEN - SCHRITT FÜR SCHRITT
@@ -45,8 +56,10 @@ NEUE VERSION VERÖFFENTLICHEN - SCHRITT FÜR SCHRITT
    auf dieselbe neue Nummer setzen, z. B. 1.0.2.
    Der Updater vergleicht genau diese Nummer. Sie muss höher sein als die
    der installierten Version.
+   Außerdem in Web-Nyx\index.html die Version im Schema-Block
+   ("softwareVersion") anpassen (Zeile mit "application/ld+json").
 
-2. SIGNIERTEN BUILD ERZEUGEN
+2. SIGNIERTEN WINDOWS-BUILD ERZEUGEN
    PowerShell im Ordner C:\Users\crqzycat\Documents\Nyx:
 
      $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $HOME\.tauri\nyx2.key -Raw
@@ -59,51 +72,129 @@ NEUE VERSION VERÖFFENTLICHEN - SCHRITT FÜR SCHRITT
      target\release\bundle\msi\Nyx_1.0.2_x64_en-US.msi
    Fehlt die .sig-Datei, war der Schlüssel nicht gesetzt. Dann neu bauen.
 
+2b. SIGNIERTEN LINUX-BUILD ERZEUGEN (WSL)
+   Voraussetzung (einmalig schon erledigt): Ubuntu-24.04 in WSL mit den
+   Paketen libwebkit2gtk-4.1-dev, build-essential, libfuse2t64 usw., Rust
+   und cargo install tauri-cli --version "^2" --locked.
+
+   a) Projekt nach ~/Nyx synchronisieren (ohne target und .git):
+        rsync -a --exclude target --exclude .git /mnt/c/Users/crqzycat/Documents/Nyx/ ~/Nyx/
+
+   b) Schlüssel und Passwort setzen (in dem Terminal, in dem gebaut wird):
+        cp /mnt/c/Users/crqzycat/.tauri/nyx2.key ~/nyx.key
+        export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/nyx.key)"
+        export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="PASSWORT"
+
+   c) Bauen:
+        cd ~/Nyx/app
+        cargo tauri build --bundles appimage
+
+   Ergebnis (Beispiel für 1.0.2) in ~/Nyx/target/release/bundle/appimage/:
+     Nyx_1.0.2_amd64.AppImage
+     Nyx_1.0.2_amd64.AppImage.sig   <- muss vorhanden sein
+
+   Falls der Build mit "incorrect updater private key password" abbricht, war
+   das Passwort falsch. Danach die .sig nachträglich erzeugen:
+        cd ~/Nyx/target/release/bundle/appimage
+        cargo tauri signer sign -f ~/nyx.key -p "PASSWORT" Nyx_1.0.2_amd64.AppImage
+
+   d) Ergebnis nach Windows kopieren:
+        mkdir -p /mnt/c/Users/crqzycat/Documents/Nyx/target/release/bundle/appimage
+        cp ~/Nyx/target/release/bundle/appimage/Nyx_1.0.2_amd64.AppImage* \
+           /mnt/c/Users/crqzycat/Documents/Nyx/target/release/bundle/appimage/
+
+   Hinweis: Der Build startet keine Linux-Version auf Windows. Die AppImage
+   wird nur in WSL erstellt. Testen des Linux-Builds (Start, Ordner öffnen,
+   Java-Erkennung) ist noch offen, bis ein Test auf Linux gemacht wurde.
+
+
 3. latest.json ERZEUGEN
-   Im Projektordner:
+   Im Projektordner (Windows, PowerShell):
 
      .\tools\make-latest.ps1 -Version 1.0.2 -Notes "Was neu ist (DE/EN kurz)"
 
-   Das erzeugt latest.json im aktuellen Ordner. Der Text bei -Notes erscheint
-   im Update-Hinweis des Launchers.
+   Das Skript prüft automatisch, ob im Ordner target\release\bundle\appimage
+   eine AppImage und ihre .sig liegen. Ist das der Fall, bekommt latest.json
+   zusätzlich den Eintrag "linux-x86_64". Fehlen sie, steht nur Windows drin
+   und das Skript gibt eine Warnung aus. Die SHA-256 der AppImage zeigt es am
+   Ende an, die brauchst du für Schritt 4b.
+
+   Das Skript ist die Version mit Linux-Unterstützung. Liegt in tools\ noch die
+   alte Version (nur Windows), musst du sie ersetzen.
+
+   Der Text bei -Notes erscheint im Update-Hinweis des Launchers.
+
 
 4. WEBSITE ANPASSEN (Web-Nyx\index.html)
-   - Download-Links: "download/Nyx_1.0.2_x64-setup.exe" und
-     "download/Nyx_1.0.2_x64_en-US.msi" (zwei Stellen, gleiche Zeile)
-   - Zeile "Version 1.0.2 · Windows 64-Bit · kostenlos" (DE) und
-     "Version 1.0.2 · Windows 64-bit · free" (EN)
-   - Prüfsumme (SHA-256) auf der Defender-Seite aktualisieren, siehe Schritt 4b.
+   - Windows-Download-Links: "download/Nyx_1.0.2_x64-setup.exe" und
+     "download/Nyx_1.0.2_x64_en-US.msi" (in der Hero-Sektion)
+   - Linux-Download-Link: "download/Nyx_1.0.2_amd64.AppImage"
+     (in derselben Zeile wie die Windows-Buttons, Text "Download für Linux
+     (AppImage)")
+   - Versionszeilen (DE und EN, direkt unter den Buttons):
+     "Version 1.0.2 · Windows und Linux 64-Bit · kostenlos" bzw.
+     "Version 1.0.2 · Windows and Linux 64-bit · free"
+     Die Linux-Hinweiszeile mit chmod und sha256sum bleibt, nur die Version
+     wird nicht hineingeschrieben.
+   - Schema-Block: "softwareVersion": "1.0.2"
    Die Datei ist nach dem Ändern gleich fertig, kein weiteres Skript nötig.
 
-4b. PRÜFSUMME AKTUALISIEREN (Web-Nyx\defender\index.html)
-   Hash der neuen Installer-Datei (genau die, die hochgeladen wird):
+   Das Download-Fenster (mit dem Hinweis auf Discord und support@nyx-launcher.at)
+   braucht keine Anpassung. Es hängt nicht an der Version.
+
+4b. PRÜFSUMMEN AKTUALISIEREN (Web-Nyx\defender\index.html)
+   Windows-Hash der neuen Installer-Datei:
 
      Get-FileHash .\target\release\bundle\nsis\Nyx_1.0.2_x64-setup.exe -Algorithm SHA256
 
-   Den Wert (Zeile "Hash") zweimal in defender\index.html ersetzen: einmal im
-   deutschen Block und einmal im englischen Block. Dort steht ein <code>...</code>
-   mit dem alten Hash der Version 1.0.1. Der Hash muss zur hochgeladenen Datei
-   passen. Stimmt er nicht, sieht der Nutzer eine falsche Prüfsumme.
+   Den Wert zweimal in defender\index.html ersetzen: einmal im deutschen Block
+   und einmal im englischen Block. Dort steht ein <code>...</code> mit dem
+   alten Hash der Version 1.0.1. Der Hash muss zur hochgeladenen Datei passen.
+   Stimmt er nicht, sieht der Nutzer eine falsche Prüfsumme.
    Dateigröße zusätzlich im FTP-Programm vergleichen.
+
+   Die AppImage-Prüfsumme steht im Ausgabefenster von make-latest.ps1 bzw. lässt
+   sich mit Get-FileHash (SHA256) auf dem Windows-Rechner nachrechnen. Die
+   Linux-Hinweise auf der Website verweisen auf sha256sum; die Prüfsumme der
+   AppImage kann dort ebenfalls ergänzt werden, falls du das möchtest.
+
 
 5. HOCHLADEN PER FTP (ALL-INKL), IN DIESER REIHENFOLGE
    a) Neue .exe und .msi nach  /nyx-launcher.at/download/
-   b) Geänderte index.html und defender\index.html nach /nyx-launcher.at/ bzw. /nyx-launcher.at/defender/
-   c) latest.json ZULETZT nach /nyx-launcher.at/
+   b) Neue AppImage (nur die .AppImage, NICHT die .sig) nach
+      /nyx-launcher.at/download/
+   c) Geänderte index.html und defender\index.html nach /nyx-launcher.at/ bzw. /nyx-launcher.at/defender/
+   d) latest.json ZULETZT nach /nyx-launcher.at/
       (so zeigt die Update-Datei nie auf eine Datei, die noch fehlt)
-   Die .sig-Datei wird NICHT hochgeladen. Nur latest.json braucht sie intern,
-   sie steckt schon im Inhalt von latest.json.
+   Die .sig-Dateien werden NICHT hochgeladen. Sie stecken schon im Inhalt von
+   latest.json.
+
 
 6. TESTEN
+   Windows:
    - Ältere Version starten. Nach ca. 6 Sekunden erscheint unten rechts der
      Hinweis "Nyx 1.0.2 ist verfügbar".
    - Oder: Einstellungen > Verhalten > "Nach Updates suchen".
    - Prüfsumme im Test: Dateigröße und Hash der hochgeladenen Datei mit
      der Angabe auf nyx-launcher.at/defender/ vergleichen.
+
+   Linux (AppImage):
+   - Ältere AppImage starten (chmod +x, dann ausführen). Der Hinweis sollte
+     nach dem Start erscheinen.
+   - Prüfen, ob der Updater die AppImage-Datei am Ablageort ersetzen darf
+     (Dateirechte, Pfad). Das ist noch nicht getestet.
+   - Ist das nicht möglich, verweist der Launcher nur auf den Download-Link.
+     Dann vorher prüfen, ob die Meldung das klar sagt.
+
+   Beide:
    - Direkt prüfen: https://nyx-launcher.at/latest.json im Browser öffnen,
-     dort muss die neue Version stehen.
+     dort muss die neue Version stehen, und dort muss der Eintrag
+     "linux-x86_64" vorhanden sein, falls du Linux veröffentlicht hast.
    - Kommt kein Hinweis: latest.json-Upload prüfen, pubkey prüfen. Ein falscher
      Schlüssel führt zur Meldung "signature verification failed".
+   - Download-Fenster auf der Website testen: Klick auf einen Download-Button
+     startet den Download und öffnet das Hinweisfenster.
+
 
 7. AUFRÄUMEN
    Alte Installer im Ordner download/ kannst du löschen, wenn das Update
@@ -114,7 +205,8 @@ NEUE VERSION VERÖFFENTLICHEN - SCHRITT FÜR SCHRITT
 ERSTE INSTALLATION (nur bei Nutzern ohne Updater, z. B. 1.0.0)
 --------------------------------------------------------------
 Sie müssen einmal von Hand die neue Version installieren (Download-Button).
-Danach läuft das Updaten automatisch.
+Danach läuft das Updaten automatisch. Für Linux gilt dasselbe mit der
+AppImage.
 
 
 WICHTIGE REGELN
@@ -124,6 +216,10 @@ WICHTIGE REGELN
   kann keine bestehende Installation mehr aktualisiert werden.
 - Nie nyx.key (alter Schlüssel) zum Signieren verwenden.
 - Den Schlüsselinhalt nie in Chats, Screenshots oder Repos einfügen.
+- Das Passwort nie in eine Datei schreiben und nie in den Chat kopieren.
+  In der Shell steht es nur im Verlauf des jeweiligen Terminals. Nach dem
+  Build "export TAURI_SIGNING_PRIVATE_KEY_PASSWORD" aus dem Verlauf löschen
+  oder das Terminal schließen.
 - Update nur erlaubt, wenn keine Spiele laufen (der Launcher verweigert das
   sonst). Die Installation startet Nyx neu.
 - Datenschutz: Beim Start wird latest.json abgefragt (Server-Log bei ALL-INKL).
@@ -132,13 +228,18 @@ WICHTIGE REGELN
 
 SCHNELL-CHECKLISTE
 ------------------
-[ ] Version in tauri.conf.json und Cargo.toml erhöht
-[ ] $env:TAURI_SIGNING_PRIVATE_KEY gesetzt (nyx2.key)
-[ ] cargo tauri build durchgelaufen, .sig vorhanden
+[ ] Version in tauri.conf.json, Cargo.toml und Schema-Block der index.html erhöht
+[ ] Windows: $env:TAURI_SIGNING_PRIVATE_KEY gesetzt (nyx2.key), cargo tauri build,
+    .sig vorhanden
+[ ] Linux (WSL): Projekt nach ~/Nyx synchronisiert, Schlüssel und Passwort gesetzt,
+    cargo tauri build --bundles appimage, .sig vorhanden, Dateien nach
+    target\release\bundle\appimage kopiert
 [ ] .\tools\make-latest.ps1 -Version X.Y.Z -Notes "..." ausgeführt
-[ ] index.html: Links und Versionszeile angepasst
-[ ] .exe und .msi nach download/ hochgeladen
+    (neue Skriptversion mit Linux-Unterstützung)
+[ ] index.html: Links, Versionszeilen und Schema-Version angepasst
+[ ] .exe und .msi (und AppImage) nach download/ hochgeladen
 [ ] Prüfsumme in defender\index.html eingetragen (DE und EN)
 [ ] index.html, defender\, css\, js\, legal\ hochgeladen
-[ ] latest.json ZULETZT hochgeladen
-[ ] Update im Launcher getestet
+[ ] latest.json ZULETZT hochgeladen, Eintrag linux-x86_64 vorhanden
+[ ] Update im Launcher getestet (Windows und, wenn möglich, Linux)
+[ ] Download-Fenster auf der Website geprüft
