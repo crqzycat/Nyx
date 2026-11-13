@@ -203,12 +203,20 @@ pub async fn prepare_launch(
     })
 }
 
-/// Starts the game. Output goes to the parent's terminal for now.
+/// Starts the game. On Windows no console window is created (closing it would kill the game) and the
+/// output is discarded; Minecraft writes its own `logs/latest.log`. Elsewhere the output goes to the
+/// parent's terminal.
 pub fn spawn_game(cmd: &LaunchCommand) -> Result<tokio::process::Child> {
-    Ok(tokio::process::Command::new(&cmd.java)
-        .args(&cmd.args)
-        .current_dir(&cmd.cwd)
-        .spawn()?)
+    let mut c = tokio::process::Command::new(&cmd.java);
+    c.args(&cmd.args).current_dir(&cmd.cwd);
+    #[cfg(windows)]
+    {
+        c.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        c.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    Ok(c.spawn()?)
 }
 
 impl LaunchOptions {
