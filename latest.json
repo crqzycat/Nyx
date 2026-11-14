@@ -1,15 +1,11 @@
 {
-    "version":  "1.0.3",
-    "notes":  "Fix: Konsolenfenster beim Spielstart entfernt / Fix: console window on game start removed",
-    "pub_date":  "2026-11-14T10:37:40Z",
+    "version":  "1.0.4",
+    "notes":  "Play-Button auf gleicher Höhe in den Instanzkarten / Play button aligned on instance cards",
+    "pub_date":  "2026-11-14T10:47:00Z",
     "platforms":  {
                       "windows-x86_64":  {
-                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzA5YU9TNDRrSi9MamQ2eFRIczVmZzBUenpmamxuWThVMVE5cUJVRSs5VTZ3K2tNZlpCUzJObFhaclBiNFJFdE1EYjZka1psUXN4SDdCK1NWR1M0b3d3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NjUyMTMxCWZpbGU6Tnl4XzEuMC4zX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjAuMwpuYnlPSG12MnlaRTVHbnhCZWNwdlJ1V1A4eTFWenZmakFaTjJiTWJ1WFBZNWhtemNYa2RHR09KS0UySjBrZGllcVRIV0ZrMllEWmRWODhCVFRKQmtBUT09Cg==",
-                                             "url":  "https://nyx-launcher.at/download/Nyx_1.0.3_x64-setup.exe"
-                                         },
-                      "linux-x86_64":  {
-                                           "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzVmLzlqVEU3T2R4cFJIY1RVVXZqaFhNbTJQdGIvNkNPbHdJWmVsY1AxM1A3bTBzU2NrS2cyajZmVVAyZHJMQ0tpaVRhMUhpcWc1QTFSK09YY3NHeHdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NjUyMjIwCWZpbGU6Tnl4XzEuMC4zX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4wLjMKaVVVaTZ6OFhuVEZmWGtmUnBsaXFoZURXMUN4UXlJRHBSNHpzVGVSenU1Wko1ZzZRVWxJWlVaK2oxOUsydlIzQmhBQ0svL05HVUp1bTlHZDFxUjVVQ2c9PQo=",
-                                           "url":  "https://nyx-launcher.at/download/Nyx_1.0.3_amd64.AppImage"
-                                       }
+                                             "signature":  "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzBnSm5SYXBHczd3VGlkK1BodkVSOS9UeVRQOVNGSlRzTWZYYllyNUM1SlR2UjhsUUdLNTFsS3FXL0pEMkM5Tm1ub0RzREE5RzUxSW4yOHRiOTlvandJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0NjUzMTI2CWZpbGU6Tnl4XzEuMC40X3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjAuNApMaXdQWWliQUZFS09vd3l6UENMZ0tDV0kyeCsxY2l0TndkN0ZjcU1DRVltaFM3a3pDMmlPMG5aSEFhWVFzcXM0dkxEK1ovWTM3cXg0RmtWTy9WZzdEUT09Cg==",
+                                             "url":  "https://nyx-launcher.at/download/Nyx_1.0.4_x64-setup.exe"
+                                         }
                   }
 }
