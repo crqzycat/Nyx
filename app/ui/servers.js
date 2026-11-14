@@ -75,7 +75,9 @@ async function srvAction(fn) {
 function renderServerList(root) {
   const head = el('div', { className: 'tab-head' },
     el('h2', { textContent: 'Servers' }),
-    el('div', { className: 'actions' }, el('button', { className: 'primary', textContent: '+ New server', onclick: openNewServer })));
+    el('div', { className: 'actions' },
+      el('button', { className: 'm-btn', textContent: '+ Modpack server', onclick: openPackServer }),
+      el('button', { className: 'primary', textContent: '+ New server', onclick: openNewServer })));
   const note = el('div', { className: 'note', textContent: 'Servers run on this PC. Nyx stops them (and saves the world) when you close the launcher.' });
   note.style.marginBottom = '14px';
   const grid = el('div', { className: 'srv-grid' });
@@ -91,7 +93,9 @@ function renderServerList(root) {
     grid.append(el('div', { className: 'srv-empty' },
       el('div', { className: 'srv-empty-title', textContent: 'No servers yet' }),
       el('div', { className: 'note', textContent: 'Create a Paper, Purpur, Fabric, Forge, NeoForge or Vanilla server and play with your friends. Nyx downloads everything, including Java.' }),
-      el('button', { className: 'primary', textContent: '+ New server', onclick: openNewServer })));
+      el('div', { className: 'actions', style: 'justify-content:center;margin-top:10px' },
+        el('button', { className: 'm-btn', textContent: '+ Modpack server', onclick: openPackServer }),
+        el('button', { className: 'primary', textContent: '+ New server', onclick: openNewServer }))));
   }
   root.replaceChildren(head, note, grid);
 }
@@ -472,6 +476,72 @@ async function srvAddInstall(h) {
 $('#srvAddAny').onchange = () => srvAddFeed.reset();
 $('#srvAddClose').onclick = () => $('#srvAddDialog').close();
 $('#srvAddSearch').oninput = () => { clearTimeout(SADD.timer); SADD.timer = setTimeout(() => srvAddFeed.reset(), 300); };
+
+// ---------- server from a modpack ----------
+
+const SPACK = { busy: false, timer: null };
+const srvPackFeed = createFeed({
+  fetchPage: (page) => invoke('server_modpack_search', { query: $('#srvPackSearch').value.trim(), offset: (page - 1) * PAGE }),
+  render: (f, from) => renderSrvPack(from),
+});
+
+async function openPackServer() {
+  const mem = $('#srvPackMem');
+  const total = await invoke('system_memory_mb').catch(() => 8192);
+  mem.max = String(Math.max(1024, Math.min(32768, Math.floor((total - 2048) / 256) * 256)));
+  mem.value = String(Math.min(4096, Number(mem.max)));
+  $('#srvPackMemV').textContent = srvMb(Number(mem.value));
+  $('#srvPackSearch').value = '';
+  $('#srvPackDialog').showModal();
+  srvPackFeed.reset();
+}
+
+function renderSrvPack(from = 0) {
+  const f = srvPackFeed;
+  const box = $('#srvPackResults');
+  if (f.error && !f.hits.length) { box.replaceChildren(noteEl(f.error)); $('#srvPackPager').replaceChildren(); return; }
+  f.begin(box, from);
+  if (f.loaded && !f.hits.length) box.append(noteEl('Nothing found.'));
+  for (const h of f.hits.slice(from)) {
+    const btn = el('button', { className: 'primary small', textContent: 'Create server', onclick: () => createPackServer(h) });
+    box.append(el('div', { className: 'item' }, icon(h.icon_url),
+      el('div', { className: 'grow' },
+        el('div', { className: 't', textContent: h.title }),
+        el('div', { className: 'd', textContent: t('by {0} · {1} downloads', [h.author, fmtCount(h.downloads)]) }),
+        el('div', { className: 'd', textContent: h.description })),
+      btn));
+  }
+  f.finish(box, $('#srvPackPager'));
+}
+
+async function createPackServer(h) {
+  if (SPACK.busy || SRV.creating) return;
+  SPACK.busy = true;
+  const memoryMb = Number($('#srvPackMem').value);
+  $('#srvPackDialog').close();
+  SRV.creating = { name: h.title };
+  SRV.open = null;
+  showTab('servers');
+  renderServers();
+  try {
+    const s = await invoke('server_create_modpack', { projectId: h.project_id, name: h.title.slice(0, 40), memoryMb });
+    SRV.creating = null;
+    SRV.progress = {};
+    SRV.list = await invoke('server_list');
+    setStatus(t('Created \"{0}\"', [s.name]));
+    openServer(s.id);
+  } catch (e) {
+    SRV.creating = null;
+    SRV.progress = {};
+    setStatus(String(e), true);
+    renderServers();
+  }
+  SPACK.busy = false;
+}
+
+$('#srvPackClose').onclick = () => $('#srvPackDialog').close();
+$('#srvPackMem').oninput = () => { $('#srvPackMemV').textContent = srvMb(Number($('#srvPackMem').value)); };
+$('#srvPackSearch').oninput = () => { clearTimeout(SPACK.timer); SPACK.timer = setTimeout(() => srvPackFeed.reset(), 300); };
 
 // ---------- settings ----------
 
