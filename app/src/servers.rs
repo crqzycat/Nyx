@@ -109,19 +109,31 @@ fn mc_minor(mc: &str) -> u32 {
     mc.split('.').nth(1).and_then(|p| p.parse().ok()).unwrap_or(0)
 }
 
-/// The Minecraft version a NeoForge version belongs to: `21.1.172` -> `1.21.1`, `21.0.5` -> `1.21`.
-/// Betas (`21.1.5-beta`) count too. Versions of the old and of the unknown numbering give `None`.
+/// Forge and NeoForge servers exist for Minecraft 1.17 and newer, including the 26.x versions.
+fn installer_mc_ok(mc: &str) -> bool {
+    mc.split('.').next().and_then(|p| p.parse::<u32>().ok()).is_some_and(|a| a >= 26) || mc_minor(mc) >= 17
+}
+
+/// The Minecraft version a NeoForge version belongs to.
+/// Old numbering (3 parts): `21.1.172` -> `1.21.1`, `21.0.5` -> `1.21`.
+/// New numbering (4 parts, from 26.1): `26.1.2.76` -> `26.1.2`, `26.1.0.10-beta` -> `26.1`.
+/// Betas count too, alphas and snapshots do not. Anything else gives `None`.
 fn neoforge_mc(v: &str) -> Option<String> {
+    if v.contains("alpha") || v.contains("snapshot") {
+        return None;
+    }
     let core = v.split('-').next()?;
     let parts: Vec<u32> = core.split('.').map(|p| p.parse().ok()).collect::<Option<Vec<u32>>>()?;
-    if parts.len() < 3 {
-        return None;
+    let a = *parts.first()?;
+    if (20..26).contains(&a) && parts.len() == 3 {
+        let b = parts[1];
+        Some(if b == 0 { format!("1.{a}") } else { format!("1.{a}.{b}") })
+    } else if a >= 26 && parts.len() >= 4 {
+        let (b, c) = (parts[1], parts[2]);
+        Some(if c == 0 { format!("{a}.{b}") } else { format!("{a}.{b}.{c}") })
+    } else {
+        None
     }
-    let (a, b) = (parts[0], parts[1]);
-    if !(20..26).contains(&a) {
-        return None;
-    }
-    Some(if b == 0 { format!("1.{a}") } else { format!("1.{a}.{b}") })
 }
 
 /// The file with the launch arguments that the Forge/NeoForge installer creates, relative to the server's data folder.
@@ -821,7 +833,7 @@ impl Servers {
                     .as_object()
                     .map(|o| o.keys().filter_map(|k| k.strip_suffix("-latest").or_else(|| k.strip_suffix("-recommended"))).map(str::to_string).collect())
                     .unwrap_or_default();
-                all.retain(|x| is_release(x) && mc_minor(x) >= 17);
+                all.retain(|x| is_release(x) && installer_mc_ok(x));
                 all.sort_by(|a, b| cmp_versions(b, a));
                 all.dedup();
                 Ok(all)
@@ -1128,7 +1140,7 @@ impl Servers {
 
     /// Forge and NeoForge: downloads the installer and runs it in the server folder (`--installServer`).
     async fn install_with_installer(&self, meta: &mut Meta) -> Result<(), String> {
-        if mc_minor(&meta.mc_version) < 17 {
+        if !installer_mc_ok(&meta.mc_version) {
             return Err("Forge and NeoForge servers need Minecraft 1.17 or newer".into());
         }
         let label = SOFTWARE.iter().find(|x| x.0 == meta.software).map(|x| x.1).unwrap_or("Server");
@@ -1761,6 +1773,11 @@ mod tests {
         assert_eq!(neoforge_mc("21.0.5-beta").as_deref(), Some("1.21"));
         assert_eq!(neoforge_mc("20.4.237").as_deref(), Some("1.20.4"));
         assert_eq!(neoforge_mc("47.1.0"), None);
+        assert_eq!(neoforge_mc("26.1.2.76").as_deref(), Some("26.1.2"));
+        assert_eq!(neoforge_mc("26.1.0.10-beta").as_deref(), Some("26.1"));
+        assert_eq!(neoforge_mc("26.2.0.0-alpha.1+snapshot-1"), None);
+        assert!(installer_mc_ok("26.1") && installer_mc_ok("1.20.1") && installer_mc_ok("1.17.1"));
+        assert!(!installer_mc_ok("1.16.5") && !installer_mc_ok("1.12.2"));
         assert_eq!(mc_minor("1.20.1"), 20);
         assert_eq!(maven_versions("<a><version>1.0</version><version> 2.0 </version></a>"), vec!["1.0", "2.0"]);
         assert!(args_file("forge", "1.20.1", "47.3.0").starts_with("libraries/net/minecraftforge/forge/1.20.1-47.3.0/"));
