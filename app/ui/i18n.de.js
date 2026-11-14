@@ -933,4 +933,9 @@ I18N.de = {
  "{0} is disabled": "{0} ist deaktiviert",
  "Open options": "Optionen öffnen",
  "Technical error": "Technischer Fehler",
+ "Create a Paper, Purpur, Fabric, Forge, NeoForge or Vanilla server and play with your friends. Nyx downloads everything, including Java.": "Erstelle einen Paper-, Purpur-, Fabric-, Forge-, NeoForge- oder Vanilla-Server und spiele mit deinen Freunden. Nyx lädt alles herunter, auch Java.",
+ "Drop mod .jar files here and restart the server. Players need the same mods.": "Lege Mod-.jar-Dateien hier ab und starte den Server neu. Die Spieler brauchen dieselben Mods.",
+ "Everything: server files, server.properties, world, logs.": "Alles: Serverdateien, server.properties, Welt, Logs.",
+ "The classic mod loader. Put Forge mods into the mods folder. Minecraft 1.17 and newer.": "Der klassische Mod-Loader. Lege Forge-Mods in den Mod-Ordner. Minecraft 1.17 und neuer.",
+ "The modern successor of Forge. Put NeoForge mods into the mods folder. Minecraft 1.20.2 and newer.": "Der moderne Nachfolger von Forge. Lege NeoForge-Mods in den Mod-Ordner. Minecraft 1.20.2 und neuer.",
 };

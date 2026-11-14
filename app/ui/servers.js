@@ -1,4 +1,4 @@
-// Servers page: host Minecraft servers (Paper, Purpur, Folia, Fabric, Vanilla) on this PC.
+// Servers page: host Minecraft servers (Paper, Purpur, Folia, Fabric, Forge, NeoForge, Vanilla) on this PC.
 // The backend is servers.rs. Events: server-status, server-log, server-progress.
 
 const SRV = {
@@ -90,7 +90,7 @@ function renderServerList(root) {
   if (!SRV.list.length && !SRV.creating) {
     grid.append(el('div', { className: 'srv-empty' },
       el('div', { className: 'srv-empty-title', textContent: 'No servers yet' }),
-      el('div', { className: 'note', textContent: 'Create a Paper, Purpur, Fabric or Vanilla server and play with your friends. Nyx downloads everything, including Java.' }),
+      el('div', { className: 'note', textContent: 'Create a Paper, Purpur, Fabric, Forge, NeoForge or Vanilla server and play with your friends. Nyx downloads everything, including Java.' }),
       el('button', { className: 'primary', textContent: '+ New server', onclick: openNewServer })));
   }
   root.replaceChildren(head, note, grid);
@@ -216,7 +216,7 @@ function renderServerPage(root, s) {
   const back = el('button', { className: 'm-btn', textContent: '← Servers', onclick: closeServer });
   const info = el('div', { className: 'dh-info' },
     el('div', { className: 'srv-top', style: 'justify-content:flex-start;gap:12px' }, ui.title, ui.badge),
-    el('div', { className: 'note', textContent: `${srvSoftwareLabel(s.software)} ${s.mcVersion}${s.build ? ' · ' + (s.software === 'fabric' ? 'Loader ' : 'Build ') + s.build : ''}` }),
+    el('div', { className: 'note', textContent: `${srvSoftwareLabel(s.software)} ${s.mcVersion}${s.build ? ' · ' + (['fabric', 'forge', 'neoforge'].includes(s.software) ? 'Loader ' : 'Build ') + s.build : ''}` }),
     ui.players);
   const head = el('div', { className: 'srv-head' }, back, info, ui.buttons);
 
@@ -599,9 +599,9 @@ function renderServerFiles(body, s) {
   const open = (sub) => srvAction(() => invoke('server_open_folder', { id: s.id, sub }));
   const kind = srvKind(s.software);
   const items = [
-    ['Server folder', 'Everything: server.jar, server.properties, world, logs.', ''],
+    ['Server folder', 'Everything: server files, server.properties, world, logs.', ''],
     ...(kind === 'plugins' ? [['Plugins folder', 'Drop plugin .jar files here and restart the server.', 'plugins']] : []),
-    ...(kind === 'mods' ? [['Mods folder', 'Drop Fabric mod .jar files here and restart the server. Players need the same mods.', 'mods']] : []),
+    ...(kind === 'mods' ? [['Mods folder', 'Drop mod .jar files here and restart the server. Players need the same mods.', 'mods']] : []),
     ['World folder', 'The world save. Copy it to make a backup.', 'world'],
     ['Logs folder', 'latest.log and older logs.', 'logs'],
   ];
