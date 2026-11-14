@@ -5,10 +5,20 @@
 param(
   [Parameter(Mandatory = $true)][string]$Version,
   [string]$Notes = "",
-  [string]$Bundle = (Join-Path $PSScriptRoot "..\target\release\bundle\nsis"),
-  [string]$LinuxBundle = (Join-Path $PSScriptRoot "..\target\release\bundle\appimage"),
-  [string]$Out = (Join-Path (Get-Location) "latest.json")
+  [string]$Bundle = "",
+  [string]$LinuxBundle = "",
+  [string]$Out = ""
 )
+
+# $PSScriptRoot can be empty inside param defaults, so the paths are resolved here instead.
+$scriptDir = $PSScriptRoot
+if (-not $scriptDir) { $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path }
+if (-not $scriptDir) { $scriptDir = Join-Path (Get-Location).Path "tools" }
+$repoRoot = Split-Path -Parent $scriptDir
+
+if (-not $Bundle)      { $Bundle      = Join-Path $repoRoot "target\release\bundle\nsis" }
+if (-not $LinuxBundle) { $LinuxBundle = Join-Path $repoRoot "target\release\bundle\appimage" }
+if (-not $Out)         { $Out         = Join-Path (Get-Location).Path "latest.json" }
 
 $exe = "Nyx_${Version}_x64-setup.exe"
 $sigFile = Join-Path $Bundle "$exe.sig"
