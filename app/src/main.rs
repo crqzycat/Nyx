@@ -1618,6 +1618,18 @@ async fn server_create(srv: Srv<'_>, name: String, software: String, mc_version:
 }
 
 #[tauri::command]
+async fn server_modpack_search(srv: Srv<'_>, query: String, offset: u32) -> Result<serde_json::Value, String> {
+    srv.modpack_search(&query, offset).await
+}
+
+/// Creates a server from a Modrinth modpack. Progress comes as `server-progress` events.
+#[tauri::command]
+async fn server_create_modpack(srv: Srv<'_>, project_id: String, name: String, memory_mb: u32) -> Result<serde_json::Value, String> {
+    let srv = srv.inner().clone();
+    srv.create_from_modpack(&name, &project_id, memory_mb).await
+}
+
+#[tauri::command]
 async fn server_change_version(srv: Srv<'_>, id: String, mc_version: String) -> Result<serde_json::Value, String> {
     let srv = srv.inner().clone();
     srv.change_version(&id, &mc_version).await
@@ -1863,6 +1875,8 @@ fn main() {
             server_list,
             server_get,
             server_create,
+            server_modpack_search,
+            server_create_modpack,
             server_change_version,
             server_update,
             server_delete,

@@ -938,4 +938,8 @@ I18N.de = {
  "Everything: server files, server.properties, world, logs.": "Alles: Serverdateien, server.properties, Welt, Logs.",
  "The classic mod loader. Put Forge mods into the mods folder. Minecraft 1.17 and newer.": "Der klassische Mod-Loader. Lege Forge-Mods in den Mod-Ordner. Minecraft 1.17 und neuer.",
  "The modern successor of Forge. Put NeoForge mods into the mods folder. Minecraft 1.20.2 and newer.": "Der moderne Nachfolger von Forge. Lege NeoForge-Mods in den Mod-Ordner. Minecraft 1.20.2 und neuer.",
+ "+ Modpack server": "+ Modpack-Server",
+ "Create a server from a modpack": "Server aus einem Modpack erstellen",
+ "Search Modrinth modpacks…": "Modrinth-Modpacks suchen…",
+ "Nyx installs the server software, the mods that are meant for servers and the config files. Accept the Minecraft EULA afterwards, then start the server.": "Nyx installiert die Server-Software, die Mods für Server und die Config-Dateien. Akzeptiere danach die Minecraft-EULA und starte den Server.",
 };

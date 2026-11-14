@@ -151,6 +151,9 @@ fn maven_versions(xml: &str) -> Vec<String> {
     xml.split("<version>").skip(1).filter_map(|p| p.split("</version>").next()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect()
 }
 
+/// Where the files of a Modrinth modpack may be downloaded from (the .mrpack format allows only these).
+const PACK_HOSTS: &[&str] = &["https://cdn.modrinth.com/", "https://github.com/", "https://raw.githubusercontent.com/", "https://gitlab.com/"];
+
 const NEOFORGE_META: &str = "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml";
 const FORGE_PROMOS: &str = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
 
@@ -853,7 +856,12 @@ impl Servers {
         from_mojang.await.unwrap_or_else(|| java_for_version(mc))
     }
 
-    async fn resolve(&self, software: &str, mc: &str) -> Result<Download, String> {
+    async fn resolve(&self, software: &str, mc: &str, hint: Option<&str>) -> Result<Download, String> {
+        if let Some(h) = hint {
+            if h.is_empty() || !h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+')) {
+                return Err("The loader version of the modpack is not valid".into());
+            }
+        }
         match software {
             "vanilla" => {
                 let m = self.get_json(MANIFEST).await?;
@@ -903,7 +911,10 @@ impl Servers {
                     let a = v.as_array()?;
                     a.iter().find(|x| x["stable"] == true).or_else(|| a.first()).map(|x| s(x, "version"))
                 };
-                let loader = pick(&loaders).ok_or("Could not find a Fabric loader version")?;
+                let loader = match hint {
+                    Some(h) => h.to_string(),
+                    None => pick(&loaders).ok_or("Could not find a Fabric loader version")?,
+                };
                 let installer = pick(&installers).ok_or("Could not find a Fabric installer version")?;
                 Ok(Download {
                     url: format!("https://meta.fabricmc.net/v2/versions/loader/{mc}/{loader}/{installer}/server/jar"),
@@ -913,6 +924,14 @@ impl Servers {
                 })
             }
             "neoforge" => {
+                if let Some(v) = hint {
+                    return Ok(Download {
+                        url: format!("https://maven.neoforged.net/releases/net/neoforged/neoforge/{v}/neoforge-{v}-installer.jar"),
+                        sha256: None,
+                        sha1: None,
+                        build: v.to_string(),
+                    });
+                }
                 let xml = String::from_utf8_lossy(&self.get_bytes(NEOFORGE_META).await?).into_owned();
                 let mut found: Vec<String> = maven_versions(&xml).into_iter().filter(|v| neoforge_mc(v).as_deref() == Some(mc)).collect();
                 let core = |v: &str| v.split('-').next().unwrap_or(v).to_string();
@@ -928,11 +947,16 @@ impl Servers {
                 })
             }
             "forge" => {
-                let promos = self.get_json(FORGE_PROMOS).await?;
-                let v = ["recommended", "latest"]
-                    .iter()
-                    .find_map(|k| promos["promos"][format!("{mc}-{k}")].as_str().map(str::to_string))
-                    .ok_or_else(|| format!("Forge has no build for Minecraft {mc}. Pick another version."))?;
+                let v = match hint {
+                    Some(h) => h.to_string(),
+                    None => {
+                        let promos = self.get_json(FORGE_PROMOS).await?;
+                        ["recommended", "latest"]
+                            .iter()
+                            .find_map(|k| promos["promos"][format!("{mc}-{k}")].as_str().map(str::to_string))
+                            .ok_or_else(|| format!("Forge has no build for Minecraft {mc}. Pick another version."))?
+                    }
+                };
                 Ok(Download {
                     url: format!("https://maven.minecraftforge.net/net/minecraftforge/forge/{mc}-{v}/forge-{mc}-{v}-installer.jar"),
                     sha256: None,
@@ -1117,11 +1141,11 @@ impl Servers {
     }
 
     /// Downloads the server software into the server folder. A jar that is already there is kept as `server.jar.bak`.
-    async fn install_jar(&self, meta: &mut Meta) -> Result<(), String> {
+    async fn install_jar(&self, meta: &mut Meta, hint: Option<&str>) -> Result<(), String> {
         if needs_installer(&meta.software) {
-            return self.install_with_installer(meta).await;
+            return self.install_with_installer(meta, hint).await;
         }
-        let dl = self.resolve(&meta.software, &meta.mc_version).await?;
+        let dl = self.resolve(&meta.software, &meta.mc_version, hint).await?;
         let data = self.dir(&meta.id).join("data");
         std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
         let jar = data.join("server.jar");
@@ -1139,12 +1163,12 @@ impl Servers {
     }
 
     /// Forge and NeoForge: downloads the installer and runs it in the server folder (`--installServer`).
-    async fn install_with_installer(&self, meta: &mut Meta) -> Result<(), String> {
+    async fn install_with_installer(&self, meta: &mut Meta, hint: Option<&str>) -> Result<(), String> {
         if !installer_mc_ok(&meta.mc_version) {
             return Err("Forge and NeoForge servers need Minecraft 1.17 or newer".into());
         }
         let label = SOFTWARE.iter().find(|x| x.0 == meta.software).map(|x| x.1).unwrap_or("Server");
-        let dl = self.resolve(&meta.software, &meta.mc_version).await?;
+        let dl = self.resolve(&meta.software, &meta.mc_version, hint).await?;
         let data = self.dir(&meta.id).join("data");
         std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
         let installer = data.join("installer.jar");
@@ -1214,7 +1238,7 @@ impl Servers {
         self.begin(&id, "installing")?;
         let result = async {
             std::fs::create_dir_all(self.dir(&id).join("data")).map_err(|e| e.to_string())?;
-            self.install_jar(&mut meta).await?;
+            self.install_jar(&mut meta, None).await?;
             self.save(&meta)?;
             let port = self.free_port();
             let motd = format!("{} - hosted with Nyx", meta.name);
@@ -1235,6 +1259,227 @@ impl Servers {
         }
     }
 
+    // ----- modpack servers (Modrinth .mrpack) -----
+
+    /// Modrinth modpacks that can run on a server (Fabric, Forge or NeoForge).
+    pub async fn modpack_search(&self, query: &str, offset: u32) -> Result<Value, String> {
+        let facets = json!([
+            ["project_type:modpack"],
+            ["categories:fabric", "categories:forge", "categories:neoforge"],
+            ["server_side:required", "server_side:optional", "server_side:unknown"]
+        ]);
+        let q = query.trim();
+        let url = format!(
+            "https://api.modrinth.com/v2/search?query={}&facets={}&limit=20&offset={}&index={}",
+            urlenc(q),
+            urlenc(&facets.to_string()),
+            offset.min(9900),
+            if q.is_empty() { "downloads" } else { "relevance" },
+        );
+        let v = self.get_json(&url).await?;
+        let hits: Vec<Value> = v["hits"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|h| {
+                        json!({
+                            "project_id": s(h, "project_id"), "slug": s(h, "slug"), "title": s(h, "title"),
+                            "description": s(h, "description"), "icon_url": h["icon_url"].as_str(), "downloads": h["downloads"].as_u64().unwrap_or(0),
+                            "author": s(h, "author"),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(json!({ "hits": hits, "total_hits": v["total_hits"].as_u64().unwrap_or(0) }))
+    }
+
+    /// Creates a server from the newest version of a Modrinth modpack: loader, server-side mods and config files.
+    pub async fn create_from_modpack(self: &Arc<Self>, name: &str, project_id: &str, memory_mb: u32) -> Result<Value, String> {
+        let name = clean_name(name)?;
+        if !valid_project_id(project_id) {
+            return Err("Unknown modpack".into());
+        }
+        if !(512..=65536).contains(&memory_mb) {
+            return Err("The memory must be between 512 MB and 64 GB".into());
+        }
+        let loaders = urlenc(&json!(["fabric", "forge", "neoforge"]).to_string());
+        let versions = self.get_json(&format!("https://api.modrinth.com/v2/project/{}/version?loaders={loaders}", urlenc(project_id))).await?;
+        let arr = versions.as_array().cloned().unwrap_or_default();
+        let ver = arr
+            .iter()
+            .find(|x| x["version_type"] == "release")
+            .or_else(|| arr.first())
+            .cloned()
+            .ok_or("This modpack has no version for Fabric, Forge or NeoForge")?;
+        let files = ver["files"].as_array().cloned().unwrap_or_default();
+        let file = files.iter().find(|f| f["primary"] == true).or_else(|| files.first()).ok_or("The modpack version has no file")?;
+        let url = s(file, "url");
+        if !s(file, "filename").ends_with(".mrpack") {
+            return Err("This modpack is not in the Modrinth format (.mrpack)".into());
+        }
+        if !url.starts_with("https://cdn.modrinth.com/") {
+            return Err("The download address is not from Modrinth".into());
+        }
+        let sha1 = s(&file["hashes"], "sha1");
+        let id = new_id();
+        self.begin(&id, "installing")?;
+        let result = self.build_from_pack(&id, &name, &url, &sha1, memory_mb).await;
+        self.clear(&id);
+        match result {
+            Ok(()) => {
+                self.emit_status(&id, json!({}));
+                self.get(&id)
+            }
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(self.dir(&id));
+                Err(e)
+            }
+        }
+    }
+
+    async fn build_from_pack(self: &Arc<Self>, id: &str, name: &str, url: &str, sha1: &str, memory_mb: u32) -> Result<(), String> {
+        let data = self.dir(id).join("data");
+        std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+        let pack = self.dir(id).join("pack.mrpack");
+        self.download(id, url, &pack, "Modpack", None, Some(sha1).filter(|h| !h.is_empty())).await?;
+
+        let pack_path = pack.clone();
+        let index: Value = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+            let f = std::fs::File::open(&pack_path).map_err(|e| e.to_string())?;
+            let mut z = zip::ZipArchive::new(f).map_err(|e| format!("The modpack file is damaged: {e}"))?;
+            let mut entry = z.by_name("modrinth.index.json").map_err(|_| "The modpack has no modrinth.index.json".to_string())?;
+            let mut buf = Vec::new();
+            std::io::Read::read_to_end(&mut entry, &mut buf).map_err(|e| e.to_string())?;
+            serde_json::from_slice(&buf).map_err(|e| format!("The modpack index is not valid: {e}"))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        let deps = &index["dependencies"];
+        let mc = s(deps, "minecraft");
+        if !is_release(&mc) {
+            return Err("The modpack does not name a Minecraft release version".into());
+        }
+        let (software, hint) = if let Some(v) = deps["fabric-loader"].as_str() {
+            ("fabric", v.to_string())
+        } else if let Some(v) = deps["neoforge"].as_str() {
+            ("neoforge", v.to_string())
+        } else if let Some(v) = deps["forge"].as_str() {
+            ("forge", v.to_string())
+        } else if deps["quilt-loader"].is_string() {
+            return Err("Quilt modpacks do not work on Nyx servers. Pick a Fabric, Forge or NeoForge modpack.".into());
+        } else {
+            return Err("This modpack has no mod loader".into());
+        };
+
+        let mut meta = Meta {
+            id: id.to_string(),
+            name: name.to_string(),
+            software: software.to_string(),
+            mc_version: mc,
+            build: String::new(),
+            memory_mb,
+            java_path: String::new(),
+            extra_args: String::new(),
+            java_major: 0,
+            created: now(),
+            last_started: 0,
+        };
+        self.install_jar(&mut meta, Some(hint.as_str())).await?;
+        self.save(&meta)?;
+
+        // the mods and other files that are meant for servers
+        struct Job {
+            path: PathBuf,
+            url: String,
+            sha1: String,
+            name: String,
+        }
+        let mut jobs: Vec<Job> = Vec::new();
+        for f in index["files"].as_array().cloned().unwrap_or_default() {
+            if f["env"]["server"].as_str() == Some("unsupported") {
+                continue;
+            }
+            let rel = s(&f, "path");
+            if rel.starts_with('/') || rel.starts_with('\\') {
+                return Err(format!("The modpack contains an unsafe file path: {rel}"));
+            }
+            let path = safe_relative(&Path::new("x").join(&rel)).ok_or_else(|| format!("The modpack contains an unsafe file path: {rel}"))?;
+            let url = f["downloads"][0].as_str().unwrap_or_default().to_string();
+            if !PACK_HOSTS.iter().any(|h| url.starts_with(h)) {
+                return Err(format!("A file of the modpack comes from an unknown source: {rel}"));
+            }
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| rel.clone());
+            jobs.push(Job { path, url, sha1: s(&f["hashes"], "sha1"), name });
+        }
+        let total = jobs.len() as u64;
+        let sem = Arc::new(tokio::sync::Semaphore::new(6));
+        let done = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut set = tokio::task::JoinSet::new();
+        for j in jobs {
+            let (this, sem, done, data, id) = (self.clone(), sem.clone(), done.clone(), data.clone(), id.to_string());
+            set.spawn(async move {
+                let _permit = sem.acquire_owned().await.map_err(|e| e.to_string())?;
+                let sha = if j.sha1.is_empty() { None } else { Some(j.sha1.as_str()) };
+                this.download("", &j.url, &data.join(&j.path), &j.name, None, sha).await?;
+                let n = done.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                this.progress(&id, n, total, &format!("Modpack files {n} / {total}"));
+                Ok::<(), String>(())
+            });
+        }
+        while let Some(r) = set.join_next().await {
+            match r {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    set.abort_all();
+                    return Err(e);
+                }
+                Err(e) => {
+                    set.abort_all();
+                    return Err(e.to_string());
+                }
+            }
+        }
+
+        // config files etc.: `overrides/`, then `server-overrides/` on top
+        let (pack_path, data_dir) = (pack.clone(), data.clone());
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            let f = std::fs::File::open(&pack_path).map_err(|e| e.to_string())?;
+            let mut z = zip::ZipArchive::new(f).map_err(|e| format!("The modpack file is damaged: {e}"))?;
+            for prefix in ["overrides/", "server-overrides/"] {
+                for i in 0..z.len() {
+                    let mut entry = z.by_index(i).map_err(|e| e.to_string())?;
+                    let Some(path) = entry.enclosed_name() else { continue };
+                    let full = path.to_string_lossy().replace('\\', "/");
+                    let Some(rest) = full.strip_prefix(prefix) else { continue };
+                    if rest.is_empty() {
+                        continue;
+                    }
+                    let out = data_dir.join(rest);
+                    if entry.is_dir() {
+                        std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+                        continue;
+                    }
+                    if let Some(parent) = out.parent() {
+                        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    }
+                    let mut o = std::fs::File::create(&out).map_err(|e| e.to_string())?;
+                    std::io::copy(&mut entry, &mut o).map_err(|e| e.to_string())?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        let _ = std::fs::remove_file(&pack);
+        let port = self.free_port();
+        let motd = format!("{} - hosted with Nyx", meta.name);
+        self.set_properties(id, vec![("server-port".into(), port.to_string()), ("motd".into(), motd)])?;
+        Ok(())
+    }
+
     /// Another Minecraft version of the same software (worlds and settings stay). Going back to an older version can damage worlds.
     pub async fn change_version(self: &Arc<Self>, id: &str, mc_version: &str) -> Result<Value, String> {
         let mut meta = self.load(id)?;
@@ -1243,7 +1488,7 @@ impl Servers {
         }
         self.begin(id, "installing")?;
         meta.mc_version = mc_version.to_string();
-        let result = self.install_jar(&mut meta).await.and_then(|_| self.save(&meta));
+        let result = self.install_jar(&mut meta, None).await.and_then(|_| self.save(&meta));
         self.clear(id);
         self.emit_status(id, json!({}));
         result?;
