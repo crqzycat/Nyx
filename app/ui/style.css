@@ -1,5 +1,4 @@
-
-  * { box-sizing: border-box; }
+* { box-sizing: border-box; }
   html, body { height:100%; margin:0; }
   html { background:var(--bg); }
   body { display:flex; flex-direction:column; background:transparent; color:var(--text); font-family:var(--font); font-size:var(--fs); overflow:hidden; user-select:none; }
@@ -51,6 +50,8 @@
   .chips { display:flex; gap:6px; flex-wrap:wrap; }
   .chip { background:var(--panel-s); border:var(--bw) solid var(--line); color:var(--dim); border-radius:calc(999px * var(--rs)); padding:2px 9px; font-size:calc(11px * var(--fz)); }
   .play { width:100%; }
+  .card .body { flex:1; }
+  .card .body .play { margin-top:auto; }
   .del { position:absolute; top:8px; right:8px; width:30px; height:30px; padding:0; background:color-mix(in srgb, var(--bg) 65%, transparent); color:var(--dim); border-radius:50%; opacity:0; transition:opacity .15s; }
   .card:hover .del { opacity:1; }
   .del:hover:not(:disabled) { background:var(--danger); color:#fff; }
