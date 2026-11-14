@@ -281,8 +281,10 @@
       <div class="m-pane" id="m-logs">
         <div class="m-toolbar">
           <span class="note" style="flex:1;align-self:center">Live view of the game's latest.log</span>
+          <button class="m-btn" id="mLogAnalyze">Analyze crash</button>
           <button class="m-btn" id="mLogCopy">Copy</button>
         </div>
+        <div class="m-crash" id="mCrash" style="display:none"></div>
         <pre class="m-log" id="mLog"></pre>
       </div>
 
@@ -586,6 +588,7 @@
 <script src="favorites.js"></script>
 <script src="settingsui.js"></script>
 <script src="extras.js"></script>
+<script src="crashhelp.js"></script>
 <script src="servers.js"></script>
 <script src="updater.js"></script>
 <script src="boot.js"></script>

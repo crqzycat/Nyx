@@ -190,6 +190,14 @@
   .m-check input { width:16px; height:16px; padding:0; accent-color:var(--accent); }
   .m-options { display:flex; flex-direction:column; max-width:560px; }
   .m-options .panel { max-width:none; }
+  .m-crash { background:var(--card-s); border:var(--bw) solid var(--line); border-radius:calc(12px * var(--rs)); padding:10px 14px; margin-bottom:10px; max-height:30vh; overflow:auto; user-select:text; }
+  .m-crash h4 { margin:0 0 6px; font-size:calc(13px * var(--fz)); }
+  .crash-item { padding:6px 0; border-top:var(--bw) solid var(--line); }
+  .crash-item:first-of-type { border-top:0; }
+  .crash-title { font-weight:600; font-size:calc(13px * var(--fz)); color:var(--accent); }
+  .crash-body { font-size:calc(12.5px * var(--fz)); white-space:pre-wrap; word-break:break-word; margin-top:2px; }
+  .crash-body.mono { font-family:Consolas, "DejaVu Sans Mono", monospace; font-size:calc(12px * var(--fz)); }
+  .crash-mods { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
   .m-log { background:#0b0c0e; border:var(--bw) solid var(--line); border-radius:calc(12px * var(--rs)); padding:12px 14px; font-family:Consolas, "DejaVu Sans Mono", monospace; font-size:calc(12px * var(--fz)); line-height:1.5; height:56vh; overflow:auto; white-space:pre-wrap; word-break:break-word; user-select:text; color:#c9d1d9; margin:0; }
   .kv { display:grid; grid-template-columns:140px 1fr; gap:8px 12px; font-size:calc(13px * var(--fz)); }
   .kv span:nth-child(odd) { color:var(--dim); }
