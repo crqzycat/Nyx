@@ -136,16 +136,20 @@ function delButton(i) {
 function playButton(id) {
   const btn = el('button', { className: 'play', textContent: 'Play', onclick: (e) => { e.stopPropagation(); toggleGame(id); } });
   btn.dataset.id = id;
+  applyPlayState(btn, id);
   return btn;
 }
 
 async function refresh() {
-  const list = await invoke('list_instances');
-  await loadIcons();
-  for (const i of list) names[i.id] = i.name;
-  await onInstancesLoaded(list);
-  updateButtons();
-  loadBedrock();
+  try {
+    const list = await invoke('list_instances');
+    await loadIcons();
+    for (const i of list) names[i.id] = i.name;
+    await onInstancesLoaded(list);
+  } finally {
+    updateButtons();
+    loadBedrock();
+  }
 }
 
 function toggleGame(id) {
@@ -440,7 +444,7 @@ function showCrash(id, name, code) {
 
 const soundStarted = new Set(); // instances whose start sound already played
 
-listen('status', (e) => {
+function handleStatus(e) {
   const { id, state, message, crashed, code } = e.payload;
   const name = instName(id);
   if ($('#loginDialog').open) $('#loginDialog').close();
@@ -455,6 +459,9 @@ listen('status', (e) => {
   if (state === 'running' || state === 'exited') refresh();
   if (state === 'exited') refreshMHeader();
   if ((state === 'running' || state === 'exited') && M.inst && activeMTab === 'worlds' && $('#tab-mdetail').classList.contains('active')) loadWorldsTab();
+}
+listen('status', (e) => {
+  try { handleStatus(e); } catch (err) { console.error(err); } finally { updateButtons(); }
 });
 
 // ---------- instance detail ----------

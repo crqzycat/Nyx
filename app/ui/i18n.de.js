@@ -946,4 +946,12 @@ I18N.de = {
  "The modern successor of Forge. Put NeoForge mods into the mods folder. Minecraft 1.20.1 and newer.": "Der moderne Nachfolger von Forge. Lege NeoForge-Mods in den Mod-Ordner. Minecraft 1.20.1 und neuer.",
  "Minimum memory": "Minimaler Arbeitsspeicher",
  "Maximum memory": "Maximaler Arbeitsspeicher",
+ "Playtime per world and server": "Spielzeit pro Welt und Server",
+ "Per server": "Pro Server",
+ "Per world": "Pro Welt",
+ "Unknown world": "Unbekannte Welt",
+ "Single player": "Einzelspieler",
+ "Unknown": "Unbekannt",
+ "{0} sessions": "{0} Sitzungen",
+ "No sessions yet.": "Noch keine Sitzungen.",
 };
