@@ -34,8 +34,8 @@ pub const SOFTWARE: &[(&str, &str, &str, &str)] = &[
     ("purpur", "Purpur", "A Paper fork with many extra settings and features.", "plugins"),
     ("folia", "Folia", "A Paper fork for very large servers. Many plugins do not work with it.", "plugins"),
     ("fabric", "Fabric", "A light mod loader. Put Fabric mods into the mods folder.", "mods"),
-    ("forge", "Forge", "The classic mod loader. Put Forge mods into the mods folder. Minecraft 1.17 and newer.", "mods"),
-    ("neoforge", "NeoForge", "The modern successor of Forge. Put NeoForge mods into the mods folder. Minecraft 1.20.2 and newer.", "mods"),
+    ("forge", "Forge", "The classic mod loader. Put Forge mods into the mods folder. Minecraft 1.7.10 and newer.", "mods"),
+    ("neoforge", "NeoForge", "The modern successor of Forge. Put NeoForge mods into the mods folder. Minecraft 1.20.1 and newer.", "mods"),
     ("vanilla", "Vanilla", "The official server from Mojang, without plugins or mods.", ""),
 ];
 
@@ -109,9 +109,44 @@ fn mc_minor(mc: &str) -> u32 {
     mc.split('.').nth(1).and_then(|p| p.parse().ok()).unwrap_or(0)
 }
 
-/// Forge and NeoForge servers exist for Minecraft 1.17 and newer, including the 26.x versions.
-fn installer_mc_ok(mc: &str) -> bool {
-    mc.split('.').next().and_then(|p| p.parse::<u32>().ok()).is_some_and(|a| a >= 26) || mc_minor(mc) >= 17
+fn mc_major(mc: &str) -> u32 {
+    mc.split('.').next().and_then(|p| p.parse().ok()).unwrap_or(0)
+}
+
+/// Minecraft versions that have a Forge / NeoForge server.
+/// Forge: 1.7.10 and newer (including 26.x). NeoForge: 1.20.1 (old numbering), 1.20.2 and newer.
+fn installer_mc_ok(software: &str, mc: &str) -> bool {
+    if !is_release(mc) {
+        return false;
+    }
+    if mc_major(mc) >= 26 {
+        return true;
+    }
+    if software == "neoforge" {
+        mc == "1.20.1" || cmp_versions(mc, "1.20.2") != std::cmp::Ordering::Less
+    } else {
+        cmp_versions(mc, "1.7.10") != std::cmp::Ordering::Less
+    }
+}
+
+/// Newer servers start with an arguments file made by the installer. Forge before 1.17 starts with `-jar forge-....jar`.
+fn uses_args_file(software: &str, mc: &str) -> bool {
+    software != "forge" || mc_major(mc) >= 26 || mc_minor(mc) >= 17
+}
+
+/// The jar that starts an old Forge server (the installer names it differently from version to version).
+fn forge_launch_jar(data: &Path, build: &str) -> Option<String> {
+    let mut names: Vec<String> = std::fs::read_dir(data)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("forge-") && n.ends_with(".jar") && !n.contains("installer") && !n.contains("shim"))
+        .collect();
+    if names.iter().any(|n| n.contains(build)) {
+        names.retain(|n| n.contains(build));
+    }
+    names.sort_by_key(|n| (n.contains("universal"), n.len()));
+    names.into_iter().next()
 }
 
 /// The Minecraft version a NeoForge version belongs to.
@@ -139,7 +174,9 @@ fn neoforge_mc(v: &str) -> Option<String> {
 /// The file with the launch arguments that the Forge/NeoForge installer creates, relative to the server's data folder.
 fn args_file(software: &str, mc: &str, build: &str) -> String {
     let plat = if cfg!(windows) { "win" } else { "unix" };
-    if software == "neoforge" {
+    if software == "neoforge" && mc == "1.20.1" {
+        format!("libraries/net/neoforged/forge/{mc}-{build}/{plat}_args.txt")
+    } else if software == "neoforge" {
         format!("libraries/net/neoforged/neoforge/{build}/{plat}_args.txt")
     } else {
         format!("libraries/net/minecraftforge/forge/{mc}-{build}/{plat}_args.txt")
@@ -154,6 +191,8 @@ fn maven_versions(xml: &str) -> Vec<String> {
 /// Where the files of a Modrinth modpack may be downloaded from (the .mrpack format allows only these).
 const PACK_HOSTS: &[&str] = &["https://cdn.modrinth.com/", "https://github.com/", "https://raw.githubusercontent.com/", "https://gitlab.com/"];
 
+const NEOFORGE_OLD_META: &str = "https://maven.neoforged.net/releases/net/neoforged/forge/maven-metadata.xml";
+const FORGE_META: &str = "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml";
 const NEOFORGE_META: &str = "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml";
 const FORGE_PROMOS: &str = "https://files.minecraftforge.net/net/minecraftforge/forge/promotions_slim.json";
 
@@ -826,6 +865,11 @@ impl Servers {
             "neoforge" => {
                 let xml = String::from_utf8_lossy(&self.get_bytes(NEOFORGE_META).await?).into_owned();
                 let mut all: Vec<String> = maven_versions(&xml).iter().filter_map(|v| neoforge_mc(v)).collect();
+                // NeoForge for 1.20.1 is published under the old name "forge"
+                if let Ok(b) = self.get_bytes(NEOFORGE_OLD_META).await {
+                    let old = String::from_utf8_lossy(&b).into_owned();
+                    all.extend(maven_versions(&old).iter().filter_map(|v| v.split('-').next().map(str::to_string)).filter(|m| installer_mc_ok("neoforge", m)));
+                }
                 all.sort_by(|a, b| cmp_versions(b, a));
                 all.dedup();
                 Ok(all)
@@ -836,7 +880,7 @@ impl Servers {
                     .as_object()
                     .map(|o| o.keys().filter_map(|k| k.strip_suffix("-latest").or_else(|| k.strip_suffix("-recommended"))).map(str::to_string).collect())
                     .unwrap_or_default();
-                all.retain(|x| is_release(x) && installer_mc_ok(x));
+                all.retain(|x| installer_mc_ok("forge", x));
                 all.sort_by(|a, b| cmp_versions(b, a));
                 all.dedup();
                 Ok(all)
@@ -923,6 +967,24 @@ impl Servers {
                     build: loader,
                 })
             }
+            "neoforge" if mc == "1.20.1" => {
+                let v = match hint {
+                    Some(h) => h.to_string(),
+                    None => {
+                        let xml = String::from_utf8_lossy(&self.get_bytes(NEOFORGE_OLD_META).await?).into_owned();
+                        let prefix = format!("{mc}-");
+                        let mut found: Vec<String> = maven_versions(&xml).into_iter().filter_map(|v| v.strip_prefix(&prefix).map(str::to_string)).collect();
+                        found.sort_by(|a, b| cmp_versions(a, b));
+                        found.pop().ok_or("NeoForge has no build for Minecraft 1.20.1. Pick another version.")?
+                    }
+                };
+                Ok(Download {
+                    url: format!("https://maven.neoforged.net/releases/net/neoforged/forge/{mc}-{v}/forge-{mc}-{v}-installer.jar"),
+                    sha256: None,
+                    sha1: None,
+                    build: v,
+                })
+            }
             "neoforge" => {
                 if let Some(v) = hint {
                     return Ok(Download {
@@ -957,8 +1019,20 @@ impl Servers {
                             .ok_or_else(|| format!("Forge has no build for Minecraft {mc}. Pick another version."))?
                     }
                 };
+                // old builds are sometimes published as `1.7.10-10.13.4.1614-1.7.10`, ask the Maven index for the real name
+                let mut full = format!("{mc}-{v}");
+                if !uses_args_file("forge", mc) {
+                    if let Ok(b) = self.get_bytes(FORGE_META).await {
+                        let xml = String::from_utf8_lossy(&b).into_owned();
+                        let all = maven_versions(&xml);
+                        let dashed = format!("{full}-");
+                        if let Some(f) = all.iter().find(|x| **x == full).or_else(|| all.iter().find(|x| x.starts_with(&dashed))) {
+                            full = f.clone();
+                        }
+                    }
+                }
                 Ok(Download {
-                    url: format!("https://maven.minecraftforge.net/net/minecraftforge/forge/{mc}-{v}/forge-{mc}-{v}-installer.jar"),
+                    url: format!("https://maven.minecraftforge.net/net/minecraftforge/forge/{full}/forge-{full}-installer.jar"),
                     sha256: None,
                     sha1: None,
                     build: v,
@@ -1164,14 +1238,27 @@ impl Servers {
 
     /// Forge and NeoForge: downloads the installer and runs it in the server folder (`--installServer`).
     async fn install_with_installer(&self, meta: &mut Meta, hint: Option<&str>) -> Result<(), String> {
-        if !installer_mc_ok(&meta.mc_version) {
-            return Err("Forge and NeoForge servers need Minecraft 1.17 or newer".into());
+        if !installer_mc_ok(&meta.software, &meta.mc_version) {
+            return Err(if meta.software == "neoforge" {
+                "NeoForge servers need Minecraft 1.20.1 or newer".into()
+            } else {
+                "Forge servers need Minecraft 1.7.10 or newer".to_string()
+            });
         }
         let label = SOFTWARE.iter().find(|x| x.0 == meta.software).map(|x| x.1).unwrap_or("Server");
         let dl = self.resolve(&meta.software, &meta.mc_version, hint).await?;
         let data = self.dir(&meta.id).join("data");
         std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
         let installer = data.join("installer.jar");
+        // jars of an earlier Forge version must not be mixed up with the new one
+        if let Ok(rd) = std::fs::read_dir(&data) {
+            for e in rd.filter_map(|e| e.ok()) {
+                let n = e.file_name().to_string_lossy().into_owned();
+                if n.starts_with("forge-") && n.ends_with(".jar") {
+                    let _ = std::fs::remove_file(e.path());
+                }
+            }
+        }
         self.download(&meta.id, &dl.url, &installer, &format!("{label} installer {}", dl.build), dl.sha256.as_deref(), dl.sha1.as_deref()).await?;
         let required = self.required_java(&meta.mc_version).await;
         let mut for_java = meta.clone();
@@ -1202,7 +1289,12 @@ impl Servers {
         if !output.status.success() {
             return Err(format!("The {label} installer failed (exit code {}). See the console for details.", output.status.code().map_or("?".to_string(), |c| c.to_string())));
         }
-        if !data.join(args_file(&meta.software, &meta.mc_version, &dl.build)).is_file() {
+        let launch_ok = if uses_args_file(&meta.software, &meta.mc_version) {
+            data.join(args_file(&meta.software, &meta.mc_version, &dl.build)).is_file()
+        } else {
+            forge_launch_jar(&data, &dl.build).is_some()
+        };
+        if !launch_ok {
             return Err(format!("The {label} installer finished, but the launch files are missing. Try another version."));
         }
         meta.build = dl.build;
@@ -1746,7 +1838,13 @@ impl Servers {
             return Err("Accept the Minecraft EULA first".into());
         }
         if needs_installer(&meta.software) {
-            if !self.dir(id).join("data").join(args_file(&meta.software, &meta.mc_version, &meta.build)).is_file() {
+            let data = self.dir(id).join("data");
+            let ok = if uses_args_file(&meta.software, &meta.mc_version) {
+                data.join(args_file(&meta.software, &meta.mc_version, &meta.build)).is_file()
+            } else {
+                forge_launch_jar(&data, &meta.build).is_some()
+            };
+            if !ok {
                 return Err("The server files are missing. Use \"Change version\" to install them again.".into());
             }
         } else if !self.dir(id).join("data").join("server.jar").is_file() {
@@ -1785,8 +1883,11 @@ impl Servers {
         for a in meta.extra_args.split_whitespace() {
             cmd.arg(a);
         }
-        if needs_installer(&meta.software) {
+        if needs_installer(&meta.software) && uses_args_file(&meta.software, &meta.mc_version) {
             cmd.arg(format!("@{}", args_file(&meta.software, &meta.mc_version, &meta.build)));
+        } else if needs_installer(&meta.software) {
+            let jar = forge_launch_jar(&data, &meta.build).ok_or("The Forge server file is missing. Use \"Change version\" to install it again.")?;
+            cmd.arg("-jar").arg(jar);
         } else {
             cmd.arg("-jar").arg("server.jar");
         }
@@ -2021,8 +2122,13 @@ mod tests {
         assert_eq!(neoforge_mc("26.1.2.76").as_deref(), Some("26.1.2"));
         assert_eq!(neoforge_mc("26.1.0.10-beta").as_deref(), Some("26.1"));
         assert_eq!(neoforge_mc("26.2.0.0-alpha.1+snapshot-1"), None);
-        assert!(installer_mc_ok("26.1") && installer_mc_ok("1.20.1") && installer_mc_ok("1.17.1"));
-        assert!(!installer_mc_ok("1.16.5") && !installer_mc_ok("1.12.2"));
+        assert!(installer_mc_ok("forge", "26.1") && installer_mc_ok("forge", "1.20.1") && installer_mc_ok("forge", "1.7.10"));
+        assert!(installer_mc_ok("forge", "1.12.2") && installer_mc_ok("forge", "1.16.5") && !installer_mc_ok("forge", "1.7.2"));
+        assert!(installer_mc_ok("neoforge", "1.20.1") && installer_mc_ok("neoforge", "1.20.2") && installer_mc_ok("neoforge", "26.1"));
+        assert!(!installer_mc_ok("neoforge", "1.19.4") && !installer_mc_ok("neoforge", "1.20"));
+        assert!(uses_args_file("forge", "1.17.1") && uses_args_file("forge", "26.1") && uses_args_file("neoforge", "1.20.1"));
+        assert!(!uses_args_file("forge", "1.16.5") && !uses_args_file("forge", "1.12.2"));
+        assert!(args_file("neoforge", "1.20.1", "47.1.106").contains("neoforged/forge/1.20.1-47.1.106/"));
         assert_eq!(mc_minor("1.20.1"), 20);
         assert_eq!(maven_versions("<a><version>1.0</version><version> 2.0 </version></a>"), vec!["1.0", "2.0"]);
         assert!(args_file("forge", "1.20.1", "47.3.0").starts_with("libraries/net/minecraftforge/forge/1.20.1-47.3.0/"));
