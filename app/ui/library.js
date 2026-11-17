@@ -185,6 +185,7 @@ function renderLibrary() {
   if (!toolbarShown()) LIB.search = '';
   syncLibToolbar();
   renderLibraryItems();
+  updateButtons();
 }
 
 function visibleInstances() {

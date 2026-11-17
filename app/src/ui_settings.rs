@@ -654,7 +654,22 @@ pub fn import_backup(paths: &Paths, file: &Path) -> Result<Restored, String> {
 // play statistics (one record per game session)
 // ---------------------------------------------------------------------------------------------
 
-pub fn record_session(paths: &Paths, instance_id: &str, start: u64, secs: u64) {
+/// The server a session was on, from the game log: the last "Connecting to host, port" line.
+/// Port 25565 (the default) is left out. Returns None when the log has no such line (single player).
+pub fn last_server_from_log(text: &str) -> Option<String> {
+    const MARK: &str = "Connecting to ";
+    let line = text.lines().rev().find(|l| l.contains(MARK))?;
+    let rest = &line[line.find(MARK)? + MARK.len()..];
+    let mut parts = rest.trim().splitn(2, ", ");
+    let host = parts.next()?.trim();
+    if host.is_empty() {
+        return None;
+    }
+    let port: String = parts.next().unwrap_or("").trim().chars().take_while(|c| c.is_ascii_digit()).collect();
+    Some(if port.is_empty() || port == "25565" { host.to_string() } else { format!("{host}:{port}") })
+}
+
+pub fn record_session(paths: &Paths, instance_id: &str, start: u64, secs: u64, world: Option<&str>, server: Option<&str>) {
     if secs == 0 {
         return;
     }
@@ -665,7 +680,7 @@ pub fn record_session(paths: &Paths, instance_id: &str, start: u64, secs: u64) {
         .filter(Value::is_object)
         .unwrap_or_else(|| json!({ "version": 1, "sessions": [] }));
     let Some(list) = doc["sessions"].as_array_mut() else { return };
-    list.push(json!({ "id": instance_id, "start": start, "secs": secs }));
+    list.push(json!({ "id": instance_id, "start": start, "secs": secs, "world": world, "server": server }));
     if list.len() > MAX_SESSIONS {
         let cut = list.len() - MAX_SESSIONS;
         list.drain(0..cut);
@@ -1820,11 +1835,18 @@ mod tests {
     }
 
     #[test]
+    fn server_is_read_from_log() {
+        let log = "[12:00:01] [Render thread/INFO]: Connecting to mc.example.net, 25565\n[12:05:00] [Render thread/INFO]: Connecting to play.test.org, 25570\n";
+        assert_eq!(last_server_from_log(log).as_deref(), Some("play.test.org:25570"));
+        assert_eq!(last_server_from_log("Loading world\n"), None);
+    }
+
+    #[test]
     fn sessions_are_recorded_and_capped() {
         let p = tmp("sessions");
-        record_session(&p, "a", 100, 60);
-        record_session(&p, "a", 200, 0); // ignored
-        record_session(&p, "b", 300, 30);
+        record_session(&p, "a", 100, 60, Some("Welt 1"), None);
+        record_session(&p, "a", 200, 0, None, None); // ignored
+        record_session(&p, "b", 300, 30, None, Some("mc.example.net"));
         assert_eq!(load_sessions(&p).as_array().unwrap().len(), 2);
     }
 

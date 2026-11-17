@@ -214,3 +214,52 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') openViewer(SH.idx - 1);
   if (e.key === 'ArrowRight') openViewer(SH.idx + 1);
 });
+
+// ---------- playtime per world and per server ----------
+// Each server or world is one row with its total. Below it, the same playtime per instance.
+function renderGroupRows() {
+  const box = $('#stGroupRows');
+  if (!box) return;
+  const byWorld = $('#stGroup').value === 'world';
+  const id = $('#stInst').value;
+  const sessions = ST.sessions.filter((s) => !id || s.id === id);
+  const keyOf = (s) => (byWorld
+    ? (s.world || t('Unknown world'))
+    : (s.server || (s.world ? t('Single player') : t('Unknown'))));
+  const groups = new Map();
+  for (const s of sessions) {
+    const k = keyOf(s);
+    if (!groups.has(k)) groups.set(k, { total: 0, n: 0, perInst: new Map() });
+    const g = groups.get(k);
+    g.total += s.secs;
+    g.n++;
+    const p = g.perInst.get(s.id) || { secs: 0, n: 0 };
+    p.secs += s.secs;
+    p.n++;
+    g.perInst.set(s.id, p);
+  }
+  box.replaceChildren();
+  const rows = [...groups.entries()].sort((a, b) => b[1].total - a[1].total);
+  if (!rows.length) { box.append(el('p', { className: 'note', textContent: t('No sessions yet.') })); return; }
+  for (const [k, g] of rows) {
+    box.append(el('div', { className: 'item' },
+      el('div', { className: 'grow' },
+        el('div', { className: 't', textContent: k }),
+        el('div', { className: 'd', textContent: t('{0} sessions', [g.n]) })),
+      el('div', { className: 't', textContent: fmtDur(g.total) })));
+    for (const [iid, p] of [...g.perInst.entries()].sort((a, b) => b[1].secs - a[1].secs)) {
+      box.append(el('div', { className: 'item', style: 'margin-left:28px' },
+        el('div', { className: 'grow' },
+          el('div', { className: 'd', textContent: '↳ ' + instName(iid) }),
+          el('div', { className: 'd', textContent: t('{0} sessions', [p.n]) })),
+        el('div', { className: 'd', textContent: fmtDur(p.secs) })));
+    }
+  }
+}
+
+// Wrap the existing redraw so both blocks update together, and re-bind the controls to the new function.
+const renderStatsBase = renderStats;
+renderStats = function () { renderStatsBase(); renderGroupRows(); };
+$('#stInst').onchange = renderStats;
+$('#stRange').onchange = renderStats;
+$('#stGroup').onchange = renderGroupRows;

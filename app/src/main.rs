@@ -1094,6 +1094,7 @@ async fn play(
                     .duration_since(std::time::UNIX_EPOCH)
                     .map(|d| d.as_secs())
                     .unwrap_or(0);
+                let session_world = world.clone();
                 let started = std::time::Instant::now();
                 let outcome = tokio::select! {
                     r = child.wait() => r.ok(),
@@ -1110,7 +1111,12 @@ async fn play(
                         .ok();
                     let _ = fresh.save(&dirs).await;
                 }
-                ui_settings::record_session(&ui.paths, &id, started_at, started.elapsed().as_secs());
+                let log_path = match Instance::load(&dirs, &id).await {
+                    Ok(i) => i.game_dir(&dirs).join("logs").join("latest.log"),
+                    Err(_) => std::path::PathBuf::new(),
+                };
+                let server = tokio::fs::read_to_string(&log_path).await.ok().and_then(|t| ui_settings::last_server_from_log(&t));
+                ui_settings::record_session(&ui.paths, &id, started_at, started.elapsed().as_secs(), session_world.as_deref(), server.as_deref());
                 let none_left = {
                     let mut running = state.running.lock().await;
                     running.remove(&id);
