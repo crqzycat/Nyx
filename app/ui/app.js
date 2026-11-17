@@ -933,11 +933,37 @@ function layout() {
 
 document.querySelectorAll('.stab').forEach((b) => (b.onclick = () => showSettingsTab(b.dataset.set)));
 
+// Memory fields: the number is shown in MB or GB (dropdown). The setting itself is always MB.
+function memStep(id) {
+  const gb = $('#' + id + 'U').value === 'GB';
+  $('#' + id).step = gb ? '0.25' : '256';
+  $('#' + id).min = gb ? '0.25' : '256';
+}
+function setMemField(id, mb) {
+  const gb = mb >= 1024 && mb % 256 === 0;
+  $('#' + id + 'U').value = gb ? 'GB' : 'MB';
+  $('#' + id).value = gb ? mb / 1024 : mb;
+  memStep(id);
+}
+function memFieldMb(id) {
+  const v = Number($('#' + id).value);
+  return Math.round($('#' + id + 'U').value === 'GB' ? v * 1024 : v);
+}
+function bindMemUnit(id) {
+  $('#' + id + 'U').onchange = (e) => {
+    const mb = memFieldMb(id);
+    $('#' + id).value = e.target.value === 'GB' ? Math.round(mb / 256) / 4 : mb;
+    memStep(id);
+  };
+}
+bindMemUnit('gMin');
+bindMemUnit('gMax');
+
 async function loadGeneral() {
   try {
     const st = await invoke('get_settings');
-    $('#gMin').value = st.default_min_mem_mb;
-    $('#gMax').value = st.default_max_mem_mb;
+    setMemField('gMin', st.default_min_mem_mb);
+    setMemField('gMax', st.default_max_mem_mb);
     $('#gJava').value = st.java_path || '';
   } catch (e) { setStatus(String(e), true); }
 }
@@ -953,8 +979,8 @@ $('#gJavaBrowse').onclick = async () => {
 $('#gSave').onclick = async () => {
   try {
     await invoke('save_settings', {
-      defaultMinMemMb: Number($('#gMin').value),
-      defaultMaxMemMb: Number($('#gMax').value),
+      defaultMinMemMb: memFieldMb('gMin'),
+      defaultMaxMemMb: memFieldMb('gMax'),
       javaPath: $('#gJava').value.trim() || null,
     });
     setStatus('Settings saved');

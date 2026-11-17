@@ -944,4 +944,6 @@ I18N.de = {
  "Nyx installs the server software, the mods that are meant for servers and the config files. Accept the Minecraft EULA afterwards, then start the server.": "Nyx installiert die Server-Software, die Mods für Server und die Config-Dateien. Akzeptiere danach die Minecraft-EULA und starte den Server.",
  "The classic mod loader. Put Forge mods into the mods folder. Minecraft 1.7.10 and newer.": "Der klassische Mod-Loader. Lege Forge-Mods in den Mod-Ordner. Minecraft 1.7.10 und neuer.",
  "The modern successor of Forge. Put NeoForge mods into the mods folder. Minecraft 1.20.1 and newer.": "Der moderne Nachfolger von Forge. Lege NeoForge-Mods in den Mod-Ordner. Minecraft 1.20.1 und neuer.",
+ "Minimum memory": "Minimaler Arbeitsspeicher",
+ "Maximum memory": "Maximaler Arbeitsspeicher",
 };
