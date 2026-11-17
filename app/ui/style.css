@@ -670,3 +670,13 @@
   body[data-nav="bottom"] .acc-pop { left:12px; bottom:88px; }
   body[data-nav="top"] #app > main, body[data-nav="bottom"] #app > main, body[data-nav="right"] #app > main { flex:1; min-width:0; min-height:0; }
   .css-edit { width:100%; min-height:140px; margin-top:8px; }
+  .mem-field { display:flex; gap:8px; align-items:center; }
+  .mem-field input[type=number] { width:130px; appearance:textfield; -moz-appearance:textfield; }
+  .mem-field input[type=number]::-webkit-inner-spin-button, .mem-field input[type=number]::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
+  .mem-field select { width:86px; }
+  #set-general { padding-bottom:calc(24px * var(--d)); }
+  #set-general > #gSave { margin-top:calc(6px * var(--d)); }
+  dialog#updDialog { background:var(--panel); color:var(--text); border:var(--bw) solid var(--line); border-radius:16px; padding:0; max-width:420px; width:calc(100% - 40px); box-shadow:0 12px 40px rgba(0,0,0,.5); }
+  dialog#updDialog::backdrop { background:rgba(0,0,0,.55); }
+  dialog#updDialog .dbody { display:flex; flex-direction:column; gap:12px; padding:22px; }
+  dialog#updDialog h3 { margin:0; font-size:calc(16px * var(--fz)); color:var(--accent2); }

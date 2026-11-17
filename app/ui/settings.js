@@ -25,7 +25,7 @@ const DEFAULT_SETTINGS = {
   instancePage: { layout: 'modern', defaultTab: 'content', visibleTabs: ['content', 'worlds', 'screenshots', 'files', 'logs', 'options'], contentColumns: ['version'] },
   behavior: {
     onLaunch: 'keep', autoShowLogs: false, notifyOnExit: true, notifyOnCrash: true,
-    updates: { checkOnStart: false, intervalHours: 0, autoUpdateMods: false, lastCheck: 0 },
+    updates: { checkOnStart: false, intervalHours: 0, autoUpdateMods: false, lastCheck: 0, launcherMode: 'manual' },
     confirmDialogs: { delete: true, update: true },
   },
   sounds: { enabled: false, volume: 0.6, click: { kind: 'none', file: '' }, launch: { kind: 'none', file: '' }, ready: { kind: 'none', file: '' }, crash: { kind: 'none', file: '' } },
