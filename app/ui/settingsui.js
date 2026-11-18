@@ -611,6 +611,7 @@ function menuPreview() {
 const SHORTCUT_ACTIONS = [
   ['quickSearch', 'Quick search'], ['goHome', 'Go to Home'], ['goLibrary', 'Go to Library'], ['goDiscover', 'Go to Discover'],
   ['goSettings', 'Go to Settings'], ['newInstance', 'New instance'], ['checkUpdates', 'Check for updates'],
+  ['playLast', 'Play last played instance'], ['toggleHovered', 'Play or stop instance under the cursor'],
 ];
 
 function comboFromEvent(e) {

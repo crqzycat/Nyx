@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod bedrock;
+mod diag;
 mod servers;
 mod ui_settings;
 
@@ -264,6 +265,58 @@ async fn rename_instance(
     instance.name = name;
     instance.save(&state.dirs).await.map_err(err)?;
     Ok(instance)
+}
+
+/// Diagnostics package (ZIP): log, crash reports, Java, RAM and the mod list of one instance.
+/// No accounts, no tokens, no launcher settings.
+#[tauri::command]
+async fn export_diagnostics(state: State<'_, AppState>, id: String, path: String) -> Result<(), String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    let game_dir = instance.game_dir(&state.dirs);
+    let settings = Settings::load(&state.dirs).await;
+
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    let mb = |b: u64| b / (1024 * 1024);
+
+    let java = match settings.java_path.as_deref().filter(|p| !p.trim().is_empty()) {
+        Some(p) => {
+            let major = nyx_core::java::java_major(std::path::Path::new(p)).await;
+            format!("custom: {p} (Java {})", major.map_or("?".to_string(), |m| m.to_string()))
+        }
+        None => "automatic (Nyx picks or downloads the right Java)".to_string(),
+    };
+    let data = diag::strip_secrets(&serde_json::to_value(&instance).map_err(err)?);
+    let mut info = String::new();
+    info.push_str(&format!("Nyx {}\n", env!("CARGO_PKG_VERSION")));
+    info.push_str(&format!("System: {} {}\n", std::env::consts::OS, std::env::consts::ARCH));
+    info.push_str(&format!(
+        "RAM: {} MB installed, {} MB available\n",
+        mb(sys.total_memory()),
+        mb(sys.available_memory())
+    ));
+    info.push_str(&format!("Java: {java}\n"));
+    info.push_str(&format!(
+        "Instance: {} (Minecraft {}, {})\n",
+        instance.name, instance.mc_version, instance.loader.label()
+    ));
+    info.push_str(&format!(
+        "Instance RAM: {} MB minimum, {} MB maximum\n",
+        instance.min_mem_mb, instance.max_mem_mb
+    ));
+    info.push_str(&format!("JVM arguments: {}\n\n", instance.extra_jvm_args.join(" ")));
+    info.push_str("Instance data:\n");
+    info.push_str(&serde_json::to_string_pretty(&data).map_err(err)?);
+    info.push('\n');
+    info.push_str("\nThis package contains no accounts, tokens or launcher settings. Secrets in logs are masked.\n");
+
+    let target = std::path::PathBuf::from(path);
+    tokio::task::spawn_blocking(move || {
+        let files = diag::collect_game_files(&game_dir);
+        diag::write_zip(&target, &info, files)
+    })
+    .await
+    .map_err(err)?
 }
 
 /// The end of the game's `latest.log` (at most 256 KB).
@@ -1795,6 +1848,7 @@ fn main() {
             open_folder,
             rename_instance,
             read_log,
+            export_diagnostics,
             search_mods,
             list_mods,
             install_mod,

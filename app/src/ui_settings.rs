@@ -158,7 +158,9 @@ pub fn defaults() -> Value {
             "goDiscover": "",
             "goSettings": "",
             "newInstance": "",
-            "checkUpdates": ""
+            "checkUpdates": "",
+            "playLast": "",
+            "toggleHovered": ""
         },
         "instances": {}
     })

@@ -116,7 +116,34 @@ $('#qsInput').onkeydown = (e) => {
 };
 $('#qs').onmousedown = (e) => { if (e.target === $('#qs')) closeQuickSearch(); };
 
+// Instance under the mouse pointer: a library card or row, or the open instance page.
+function hoveredInstanceId() {
+  const node = [...document.querySelectorAll('[data-id]:hover')].find((n) => n.draggable);
+  if (node) return node.dataset.id;
+  const page = $('#mPlay');
+  if (page && page.offsetParent !== null && M.inst) return M.inst.id;
+  return null;
+}
+
+function playLastPlayed() {
+  const last = [...(LIB.list || [])].filter((i) => i.last_played).sort((a, b) => b.last_played - a.last_played)[0];
+  if (!last) return toast(t('No instance has been played yet'), true);
+  if (games[last.id]) return toast(t('{0} is already running', [last.name]), true);
+  play(last.id);
+  toast(t('Starting {0}…', [last.name]));
+}
+
+function toggleHoveredInstance() {
+  const id = hoveredInstanceId();
+  if (!id) return toast(t('Point at an instance first'), true);
+  if (games[id] === 'starting') return toast(t('{0} is still starting', [instName(id)]), true);
+  const stopping = games[id] === 'running';
+  toggleGame(id);
+  toast(t(stopping ? 'Stopping {0}…' : 'Starting {0}…', [instName(id)]));
+}
+
 const SHORTCUT_RUN = {
+  playLast: playLastPlayed, toggleHovered: toggleHoveredInstance,
   quickSearch: () => ($('#qs').hidden ? openQuickSearch() : closeQuickSearch()),
   goHome: () => showTab('home'), goLibrary: () => showTab('instances'), goDiscover: () => showTab('discover'), goSettings: () => showTab('settings'),
   newInstance: () => { showTab('instances'); openNew(); },
