@@ -1106,6 +1106,15 @@ async function pollLog() {
   pre.textContent = text || tr('No log yet. Start the game and its output shows up here.');
   if (atBottom || !text) pre.scrollTop = pre.scrollHeight;
 }
+$('#mDiag').onclick = async () => {
+  if (!M.inst) return;
+  const stamp = new Date().toISOString().slice(0, 10);
+  const safe = M.inst.name.replace(/[^\w.-]+/g, '_').slice(0, 40) || 'instance';
+  let path = null;
+  try { path = await window.__TAURI__.dialog.save({ defaultPath: `nyx-diagnostics-${safe}-${stamp}.zip`, filters: [{ name: 'ZIP', extensions: ['zip'] }] }); } catch (e) { setStatus(String(e), true); return; }
+  if (!path) return;
+  try { await invoke('export_diagnostics', { id: M.inst.id, path }); setStatus('Diagnostics package saved'); } catch (e) { setStatus(String(e), true); }
+};
 $('#mLogCopy').onclick = () => navigator.clipboard.writeText($('#mLog').dataset.text || '').then(() => setStatus('Log copied'));
 
 // --- content list
@@ -1603,9 +1612,37 @@ function setIconPreview() {
   $('#oIcon').textContent = icons[i.id] ? '' : (i.name[0] || '?').toUpperCase();
 }
 
+// Which Java a Minecraft version needs (Mojang raises it with some releases). null = unknown, e.g. snapshots.
+function javaForMinecraft(v) {
+  const m = /^(\d+)\.(\d+)(?:\.(\d+))?/.exec(v || '');
+  if (!m) return null;
+  const [a, b, c] = [+m[1], +m[2], +(m[3] || 0)];
+  if (a >= 26) return 25;
+  if (a !== 1) return null;
+  if (b <= 16) return 8;
+  if (b === 17) return 16;
+  if (b <= 19 || (b === 20 && c <= 4)) return 17;
+  return 21;
+}
+
+async function updateJavaInfo(version) {
+  const box = $('#oJavaInfo');
+  if (!box) return;
+  const need = javaForMinecraft(version);
+  let custom = '';
+  try { custom = (await invoke('get_settings')).java_path || ''; } catch (e) { /* the hint still works */ }
+  const parts = [];
+  if (need) parts.push(t('Minecraft {0} needs Java {1} or newer.', [version, need]));
+  parts.push(custom
+    ? t('You chose your own Java in Settings > General ({0}). Nyx uses it for every instance, so it must be Java {1} or newer for this one.', [custom, need || '?'])
+    : t('Nyx picks or downloads the right Java for this version automatically. You do not have to install anything.'));
+  box.textContent = parts.join(' ');
+}
+
 function fillOptions() {
   const i = M.inst;
   if (!i) return;
+  updateJavaInfo(i.mc_version);
   $('#oName').value = i.name;
   $('#oMin').value = i.min_mem_mb;
   $('#oMax').value = i.max_mem_mb;
@@ -1644,7 +1681,7 @@ async function fillOLoaderVersions(token) {
   $('#oLoaderVer').value = pinned && list.includes(pinned) ? pinned : '';
 }
 $('#oLoader').onchange = () => fillOVersions($('#oVersion').value, ++installToken);
-$('#oVersion').onchange = () => fillOLoaderVersions(++installToken);
+$('#oVersion').onchange = () => { updateJavaInfo($('#oVersion').value); fillOLoaderVersions(++installToken); };
 
 $('#oApplyInstall').onclick = async () => {
   const i = M.inst;

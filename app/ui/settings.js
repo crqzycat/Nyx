@@ -35,7 +35,7 @@ const DEFAULT_SETTINGS = {
   search: { mode: 'infinite' },
   skins: { sort: 'added', collapsed: { your: false, defaults: false, capes: false, customCapes: false } },
   language: 'en',
-  shortcuts: { quickSearch: 'Ctrl+K', goHome: '', goLibrary: '', goDiscover: '', goSettings: '', newInstance: '', checkUpdates: '' },
+  shortcuts: { quickSearch: 'Ctrl+K', goHome: '', goLibrary: '', goDiscover: '', goSettings: '', newInstance: '', checkUpdates: '', playLast: '', toggleHovered: '' },
   instances: {},
 };
 

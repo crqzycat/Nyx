@@ -136,6 +136,7 @@
         <div class="panel" data-k="Java">
           <h3>Java</h3>
           <div class="note">Leave this empty and Nyx finds or downloads the right Java for each Minecraft version.</div>
+          <div class="note">Which Java does Minecraft need? Java 8 up to 1.16, Java 16 for 1.17, Java 17 for 1.18 to 1.20.4, Java 21 for 1.20.5 to 1.21.x and Java 25 from 26.1. A Java you choose here is used for every instance, so only set one if you know it fits all your versions.</div>
           <label>Java executable <input id="gJava" placeholder="C:\Program Files\Java\jdk-21\bin\java.exe"></label>
           <div><button id="gJavaBrowse">Browse…</button></div>
         </div>
@@ -286,6 +287,7 @@
           <span class="note" style="flex:1;align-self:center">Live view of the game's latest.log</span>
           <button class="m-btn" id="mLogAnalyze">Analyze crash</button>
           <button class="m-btn" id="mLogCopy">Copy</button>
+          <button class="m-btn" id="mDiag" title="A ZIP with log, Java, RAM and mod list for support. It contains no accounts or tokens.">Diagnostics ZIP</button>
         </div>
         <div class="m-crash" id="mCrash" style="display:none"></div>
         <pre class="m-log" id="mLog"></pre>
@@ -317,6 +319,7 @@
           </div>
           <div class="panel">
             <h3>Java and memory</h3>
+            <div class="note" id="oJavaInfo"></div>
             <div class="ram">
               <div class="ram-bar"><i id="ramMax"></i></div>
               <div class="note" id="ramInfo"></div>
