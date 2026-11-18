@@ -132,7 +132,7 @@ I18N.de = {
  "Content list columns": "Spalten der Inhaltsliste",
  "Copy": "Kopieren",
  "Copy code": "Code kopieren",
- "Copy instances of the Modrinth App, Prism Launcher, PolyMC, CurseForge or the Minecraft launcher.": "Instanzen aus der Modrinth App, dem Prism Launcher, PolyMC, CurseForge oder dem Minecraft-Launcher kopieren.",
+ "Copy instances of the Minecraft launcher, Modrinth App, CurseForge, Prism Launcher, PolyMC, MultiMC, NoRisk Client, OneClient or Lunar Client.": "Instanzen aus dem Minecraft-Launcher, der Modrinth App, CurseForge, dem Prism Launcher, PolyMC, MultiMC, NoRisk Client, OneClient oder Lunar Client kopieren.",
  "Copying instance…": "Kopiere Instanz…",
  "Copying {0}… this can take a while": "Kopiere {0}… das kann dauern",
  "Corner radius": "Eckenradius",

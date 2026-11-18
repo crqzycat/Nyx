@@ -1,5 +1,6 @@
-//! Instances of other launchers that can be copied into Nyx: Modrinth App, Prism Launcher, PolyMC,
-//! CurseForge and the Minecraft launcher. Nothing is changed in the other launcher, the game folder is copied.
+//! Instances of other launchers that can be copied into Nyx: the Minecraft launcher, Modrinth App,
+//! CurseForge, Prism Launcher, PolyMC, MultiMC, NoRisk Client, OneClient and Lunar Client.
+//! Nothing is changed in the other launcher, the game folder is copied.
 
 use std::path::{Path, PathBuf};
 
@@ -46,6 +47,17 @@ fn data_root() -> Option<PathBuf> {
     }
 }
 
+/// The folder of the Minecraft launcher (also the game folder of Lunar Client).
+fn minecraft_root() -> Option<PathBuf> {
+    if cfg!(windows) {
+        data_root().map(|r| r.join(".minecraft"))
+    } else if cfg!(target_os = "macos") {
+        data_root().map(|r| r.join("minecraft"))
+    } else {
+        home().map(|h| h.join(".minecraft"))
+    }
+}
+
 fn ini_value(path: &Path, key: &str) -> Option<String> {
     let prefix = format!("{key}=");
     std::fs::read_to_string(path)
@@ -56,6 +68,18 @@ fn ini_value(path: &Path, key: &str) -> Option<String> {
 
 fn game_dir_string(p: &Path) -> String {
     p.to_string_lossy().into_owned()
+}
+
+/// Loader names of other launchers ("Fabric", "neo_forge", ...) as Nyx writes them. `None` = not supported.
+fn normalize_loader(s: &str) -> Option<&'static str> {
+    match s.trim().to_lowercase().replace(['_', '-', ' '], "").as_str() {
+        "" | "vanilla" | "none" => Some("vanilla"),
+        "fabric" => Some("fabric"),
+        "quilt" => Some("quilt"),
+        "forge" => Some("forge"),
+        "neoforge" => Some("neoforge"),
+        _ => None,
+    }
 }
 
 /// Prism Launcher, PolyMC and MultiMC share a format.
@@ -101,6 +125,37 @@ fn detect_mmc(root: &Path) -> Vec<ExternalInstance> {
             loader_version,
             game_dir: game_dir_string(&game),
         });
+    }
+    out
+}
+
+/// Places where MultiMC can be: it is portable on Windows, so there is no fixed folder.
+fn multimc_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(r) = data_root() {
+        roots.push(r.join("multimc"));
+        roots.push(r.join("MultiMC"));
+    }
+    if let Some(h) = home() {
+        for d in ["MultiMC", "Downloads/MultiMC", "Desktop/MultiMC", "Documents/MultiMC", "Applications/MultiMC"] {
+            roots.push(h.join(d));
+        }
+    }
+    if cfg!(windows) {
+        roots.push(PathBuf::from(r"C:\MultiMC"));
+    }
+    roots
+}
+
+/// Instances of all folders, each game folder only once (Windows ignores the case of folder names).
+fn detect_mmc_roots(roots: &[PathBuf]) -> Vec<ExternalInstance> {
+    let mut out: Vec<ExternalInstance> = Vec::new();
+    for root in roots {
+        for i in detect_mmc(root) {
+            if !out.iter().any(|o| o.game_dir.eq_ignore_ascii_case(&i.game_dir)) {
+                out.push(i);
+            }
+        }
     }
     out
 }
@@ -377,6 +432,279 @@ fn detect_modrinth_app() -> ExternalLauncher {
     ExternalLauncher { name: "Modrinth App".into(), instances: Vec::new(), note: Some(note), custom: false }
 }
 
+// ---------------------------------------------------------------------------------------------
+// NoRisk Client
+// ---------------------------------------------------------------------------------------------
+
+/// Data folders of the NoRisk Client launcher (`gg.norisk.client` in the user's data folder).
+fn norisk_roots() -> Vec<PathBuf> {
+    data_root().map(|d| vec![d.join("gg.norisk.client"), d.join("NoRiskClient")]).unwrap_or_default()
+}
+
+/// `profiles.json` is a list of profiles; the profile folder is `profiles/<path>` (or `instances/<id>`).
+fn read_norisk_root(root: &Path) -> Vec<ExternalInstance> {
+    let mut out = Vec::new();
+    let Ok(text) = std::fs::read_to_string(root.join("profiles.json")) else {
+        return out;
+    };
+    let Ok(json) = serde_json::from_str::<Value>(&text) else {
+        return out;
+    };
+    let list: Vec<&Value> = match &json {
+        Value::Array(a) => a.iter().collect(),
+        Value::Object(o) => match o.get("profiles") {
+            Some(Value::Array(a)) => a.iter().collect(),
+            Some(Value::Object(m)) => m.values().collect(),
+            _ => o.values().filter(|v| v.is_object()).collect(),
+        },
+        _ => Vec::new(),
+    };
+    for p in list {
+        let Some(mc_version) = p["game_version"].as_str().filter(|v| !v.is_empty()).map(str::to_string) else {
+            continue;
+        };
+        let Some(loader) = normalize_loader(p["loader"].as_str().unwrap_or("vanilla")) else {
+            continue;
+        };
+        let name = p["name"].as_str().filter(|n| !n.is_empty()).unwrap_or("NoRisk profile").to_string();
+        let path = p["path"].as_str().filter(|n| !n.is_empty());
+        let id = p["id"].as_str().filter(|n| !n.is_empty());
+        let mut candidates = Vec::new();
+        if let Some(path) = path {
+            candidates.push(root.join("profiles").join(path));
+        }
+        if let Some(id) = id {
+            candidates.push(root.join("instances").join(id));
+        }
+        if let Some(path) = path {
+            candidates.push(root.join("instances").join(path));
+        }
+        let Some(dir) = candidates.into_iter().find(|d| d.is_dir()) else {
+            continue;
+        };
+        // the loader version, or the one the user pinned in the profile settings
+        let settings = &p["settings"];
+        let pinned = settings["use_overwrite_loader_version"].as_bool().unwrap_or(false);
+        let loader_version = p["loader_version"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .or_else(|| if pinned { settings["overwrite_loader_version"].as_str().filter(|v| !v.is_empty()) } else { None })
+            .map(str::to_string);
+        out.push(ExternalInstance { name, mc_version, loader: loader.to_string(), loader_version, game_dir: game_dir_string(&dir) });
+    }
+    out
+}
+
+fn detect_norisk() -> Option<ExternalLauncher> {
+    let mut note = None;
+    for root in norisk_roots().iter().filter(|r| r.is_dir()) {
+        let instances = read_norisk_root(root);
+        if !instances.is_empty() {
+            return Some(ExternalLauncher { name: "NoRisk Client".into(), instances, note: None, custom: false });
+        }
+        note = Some(if root.join("profiles.json").is_file() {
+            format!("No profile with a game folder found ({})", root.display())
+        } else {
+            format!("No profiles.json found ({})", root.display())
+        });
+    }
+    note.map(|n| ExternalLauncher { name: "NoRisk Client".into(), instances: Vec::new(), note: Some(n), custom: false })
+}
+
+// ---------------------------------------------------------------------------------------------
+// OneClient (Polyfrost OneLauncher)
+// ---------------------------------------------------------------------------------------------
+
+/// Data folders of OneClient: `Polyfrost/OneClient` in the user's data folder.
+fn oneclient_roots() -> Vec<PathBuf> {
+    data_root().map(|d| vec![d.join("Polyfrost").join("OneClient")]).unwrap_or_default()
+}
+
+/// A text for any kind of database cell.
+fn cell_text(r: &rusqlite::Row, i: usize) -> Option<String> {
+    use rusqlite::types::ValueRef;
+    match r.get_ref(i).ok()? {
+        ValueRef::Text(t) => Some(String::from_utf8_lossy(t).into_owned()),
+        ValueRef::Integer(n) => Some(n.to_string()),
+        ValueRef::Real(f) => Some(f.to_string()),
+        _ => None,
+    }
+}
+
+/// OneClient keeps its clusters in a SQLite database. The layout is not documented, so the table and the
+/// columns are looked up by name; if they do not fit, the error lists what the database really contains.
+fn read_oneclient_db(root: &Path, db: &Path) -> Result<Vec<ExternalInstance>> {
+    // Work on a copy: the launcher may be running and holds the file open
+    let tmp = std::env::temp_dir().join("nyx-oneclient.db");
+    std::fs::copy(db, &tmp)?;
+    let _ = std::fs::remove_file(PathBuf::from(format!("{}-shm", tmp.display())));
+    let wal_src = PathBuf::from(format!("{}-wal", db.display()));
+    let wal_dst = PathBuf::from(format!("{}-wal", tmp.display()));
+    if wal_src.is_file() {
+        let _ = std::fs::copy(&wal_src, &wal_dst);
+    } else {
+        let _ = std::fs::remove_file(&wal_dst);
+    }
+    let result = (|| -> Result<Vec<ExternalInstance>> {
+        let conn = rusqlite::Connection::open(&tmp)?;
+        let tables = list_tables(&conn);
+        let names: Vec<&str> = tables.split(", ").filter(|t| !t.is_empty()).collect();
+        let skip = ["bundle", "choice", "override", "package", "mod", "migration"];
+        let table = names
+            .iter()
+            .find(|t| t.eq_ignore_ascii_case("clusters"))
+            .or_else(|| names.iter().find(|t| t.to_lowercase().contains("cluster") && !skip.iter().any(|s| t.to_lowercase().contains(s))))
+            .with_context(|| format!("no table of clusters (tables: {tables})"))?;
+        let mut stmt = conn.prepare(&format!("SELECT * FROM \"{}\"", table.replace('"', "")))?;
+        let cols: Vec<String> = stmt.column_names().into_iter().map(|c| c.to_lowercase()).collect();
+        let find = |wanted: &[&str]| wanted.iter().find_map(|n| cols.iter().position(|c| c == n));
+        let i_version = find(&["mc_version", "game_version", "minecraft_version", "version"]);
+        let i_loader = find(&["mc_loader", "loader", "mod_loader", "loader_type"]);
+        let i_loader_version = find(&["mc_loader_version", "loader_version", "mod_loader_version"]);
+        let i_folder = find(&["folder_name", "folder", "path", "dir", "directory"]);
+        let i_name = find(&["name", "title", "display_name"]);
+        let Some(i_version) = i_version else {
+            bail!("unexpected layout of the {table} table (columns: {})", cols.join(", "));
+        };
+        if i_folder.is_none() && i_name.is_none() {
+            bail!("the {table} table has no folder or name column (columns: {})", cols.join(", "));
+        }
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        let (mut total, mut sample_missing) = (0, None);
+        while let Some(r) = rows.next()? {
+            total += 1;
+            let Some(mc_version) = cell_text(r, i_version).filter(|v| !v.is_empty()) else {
+                continue;
+            };
+            let name = i_name.and_then(|i| cell_text(r, i)).filter(|n| !n.is_empty());
+            let folder = i_folder.and_then(|i| cell_text(r, i)).filter(|f| !f.is_empty());
+            let Some(dir) = [folder.as_deref(), name.as_deref()]
+                .into_iter()
+                .flatten()
+                .map(|f| root.join("clusters").join(f))
+                .find(|d| d.is_dir())
+            else {
+                if sample_missing.is_none() {
+                    sample_missing = folder.clone().or_else(|| name.clone());
+                }
+                continue;
+            };
+            let loader = match i_loader.and_then(|i| cell_text(r, i)) {
+                Some(l) => match normalize_loader(&l) {
+                    Some(l) => l,
+                    None => continue,
+                },
+                None => "vanilla",
+            };
+            out.push(ExternalInstance {
+                name: name.or(folder).unwrap_or_else(|| "OneClient cluster".to_string()),
+                mc_version,
+                loader: loader.to_string(),
+                loader_version: i_loader_version.and_then(|i| cell_text(r, i)).filter(|v| !v.is_empty()),
+                game_dir: game_dir_string(&dir),
+            });
+        }
+        if out.is_empty() {
+            match (total, sample_missing) {
+                (0, _) => bail!("the {table} table is empty"),
+                (n, Some(missing)) => bail!("{n} cluster(s) in the database, but their folders are missing (looked for clusters/{missing})"),
+                (n, None) => bail!("{n} cluster(s) in the database, but none uses a supported mod loader (columns: {})", cols.join(", ")),
+            }
+        }
+        Ok(out)
+    })();
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(PathBuf::from(format!("{}{suffix}", tmp.display())));
+    }
+    result.map_err(|e| e.context("could not read the OneClient database"))
+}
+
+/// Reads one OneClient data folder. The note says what is wrong when nothing was found.
+fn read_oneclient_root(root: &Path) -> (Vec<ExternalInstance>, Option<String>) {
+    let mut dbs: Vec<PathBuf> = std::fs::read_dir(root)
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && p.extension().is_some_and(|x| x == "db" || x == "sqlite" || x == "sqlite3"))
+                .collect()
+        })
+        .unwrap_or_default();
+    dbs.sort();
+    let mut notes = Vec::new();
+    for db in &dbs {
+        match read_oneclient_db(root, db) {
+            Ok(list) if !list.is_empty() => return (list, None),
+            Ok(_) => {}
+            Err(e) => notes.push(format!("{}: {e:#}", db.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
+        }
+    }
+    let why = if dbs.is_empty() { "No database found in this folder.".to_string() } else { notes.join("; ") };
+    (Vec::new(), Some(format!("{why} Tip: export the cluster in OneClient (cluster settings > Export, \"Compatibility\") and import the .mrpack file.")))
+}
+
+fn detect_oneclient() -> Option<ExternalLauncher> {
+    let mut note = None;
+    for root in oneclient_roots().iter().filter(|r| r.is_dir()) {
+        let (instances, why) = read_oneclient_root(root);
+        if !instances.is_empty() {
+            return Some(ExternalLauncher { name: "OneClient".into(), instances, note: None, custom: false });
+        }
+        note = why.map(|w| format!("{w} ({})", root.display()));
+    }
+    note.map(|n| ExternalLauncher { name: "OneClient".into(), instances: Vec::new(), note: Some(n), custom: false })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lunar Client
+// ---------------------------------------------------------------------------------------------
+
+/// Lunar names its versions "1.8", "1.21" and so on; these are the Minecraft versions behind the old ones.
+fn lunar_mc_version(v: &str) -> String {
+    match v {
+        "1.8" => "1.8.9",
+        "1.12" => "1.12.2",
+        "1.16" => "1.16.5",
+        "1.17" => "1.17.1",
+        "1.18" => "1.18.2",
+        other => other,
+    }
+    .to_string()
+}
+
+/// Lunar Client plays in the normal Minecraft folder (worlds, options, server list). Its own mods and
+/// settings stay in `.lunarclient` and cannot be used elsewhere. One entry: the version played last.
+fn detect_lunar_at(lunar: &Path, game: &Path) -> Vec<ExternalInstance> {
+    let Ok(entries) = std::fs::read_dir(lunar.join("profiles").join("lunar")) else {
+        return Vec::new();
+    };
+    let newest = entries
+        .flatten()
+        .filter(|e| e.path().is_dir() && e.file_name().to_string_lossy().starts_with(|c: char| c.is_ascii_digit()))
+        .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok());
+    let Some(newest) = newest else {
+        return Vec::new();
+    };
+    if !game.is_dir() {
+        return Vec::new();
+    }
+    let version = newest.file_name().to_string_lossy().into_owned();
+    vec![ExternalInstance {
+        name: format!("Lunar Client {version}"),
+        mc_version: lunar_mc_version(&version),
+        loader: "vanilla".to_string(),
+        loader_version: None,
+        game_dir: game_dir_string(game),
+    }]
+}
+
+fn detect_lunar() -> Vec<ExternalInstance> {
+    match (home(), minecraft_root()) {
+        (Some(h), Some(game)) => detect_lunar_at(&h.join(".lunarclient"), &game),
+        _ => Vec::new(),
+    }
+}
+
 /// A folder the user picked: it can be the data folder of any of the supported launchers.
 fn detect_folder(path: &Path) -> Vec<ExternalLauncher> {
     let label = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
@@ -397,6 +725,31 @@ fn detect_folder(path: &Path) -> Vec<ExternalLauncher> {
     let curse = detect_curseforge(path);
     if !curse.is_empty() {
         out.push(ExternalLauncher { name: format!("CurseForge ({label})"), instances: curse, note: None, custom: true });
+    }
+    // NoRisk Client: the folder with profiles.json, or the folder above it
+    let norisk = [path.to_path_buf(), path.join("gg.norisk.client")]
+        .into_iter()
+        .map(|p| read_norisk_root(&p))
+        .find(|l| !l.is_empty());
+    if let Some(instances) = norisk {
+        out.push(ExternalLauncher { name: format!("NoRisk Client ({label})"), instances, note: None, custom: true });
+    }
+    // OneClient: the folder with the clusters, or the Polyfrost folder above it
+    let one_root = [path.to_path_buf(), path.join("OneClient"), path.join("Polyfrost").join("OneClient")]
+        .into_iter()
+        .find(|p| p.join("clusters").is_dir());
+    if let Some(root) = one_root {
+        let (instances, note) = read_oneclient_root(&root);
+        out.push(ExternalLauncher { name: format!("OneClient ({label})"), instances, note, custom: true });
+    }
+    // Lunar Client: the .lunarclient folder
+    if path.join("profiles").join("lunar").is_dir() {
+        if let Some(game) = minecraft_root() {
+            let lunar = detect_lunar_at(path, &game);
+            if !lunar.is_empty() {
+                out.push(ExternalLauncher { name: format!("Lunar Client ({label})"), instances: lunar, note: None, custom: true });
+            }
+        }
     }
     if out.is_empty() {
         out.push(ExternalLauncher {
@@ -419,13 +772,27 @@ pub fn detect(extra: &[PathBuf]) -> Vec<ExternalLauncher> {
         }
     };
     if let Some(root) = data_root() {
-        add("Prism Launcher", detect_mmc(&root.join("PrismLauncher")));
+        let mut prism = vec![root.join("PrismLauncher")];
+        if let Some(h) = home() {
+            // Flatpak keeps the data of Prism Launcher in its own folder
+            prism.push(h.join(".var").join("app").join("org.prismlauncher.PrismLauncher").join("data").join("PrismLauncher"));
+        }
+        add("Prism Launcher", detect_mmc_roots(&prism));
         add("PolyMC", detect_mmc(&root.join("PolyMC")));
     }
+    add("MultiMC", detect_mmc_roots(&multimc_roots()));
     if let Some(h) = home() {
         add("CurseForge", detect_curseforge(&h.join("curseforge").join("minecraft").join("Instances")));
     }
     add("Minecraft Launcher", detect_vanilla());
+    found.extend(detect_norisk());
+    found.extend(detect_oneclient());
+    {
+        let lunar = detect_lunar();
+        if !lunar.is_empty() {
+            found.push(ExternalLauncher { name: "Lunar Client".to_string(), instances: lunar, note: None, custom: false });
+        }
+    }
     for folder in extra {
         found.extend(detect_folder(folder));
     }
@@ -500,6 +867,13 @@ pub async fn import(dirs: &Dirs, launcher: &str, game_dir: &str, extra: Vec<Path
 mod tests {
     use super::*;
 
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("nyx-launchers-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
     /// Reads a real Modrinth App folder and prints what Nyx finds there.
     ///
     /// `cargo test -p nyx-core modrinth_folder -- --ignored --nocapture`
@@ -531,5 +905,121 @@ mod tests {
                 println!("   {} | {} | {} {:?}", i.name, i.mc_version, i.loader, i.loader_version);
             }
         }
+    }
+
+    #[test]
+    fn loader_names() {
+        assert_eq!(normalize_loader("NeoForge"), Some("neoforge"));
+        assert_eq!(normalize_loader("neo_forge"), Some("neoforge"));
+        assert_eq!(normalize_loader("Fabric"), Some("fabric"));
+        assert_eq!(normalize_loader(""), Some("vanilla"));
+        assert_eq!(normalize_loader("liteloader"), None);
+    }
+
+    #[test]
+    fn norisk_profiles_list_and_object() {
+        let root = temp("norisk");
+        std::fs::create_dir_all(root.join("profiles").join("My Pack")).unwrap();
+        std::fs::create_dir_all(root.join("profiles").join("group").join("Vanilla")).unwrap();
+        let list = r#"[
+            {"id":"a","name":"My Pack","path":"My Pack","game_version":"1.21.1","loader":"fabric","loader_version":"0.16.5"},
+            {"id":"b","name":"Plain","path":"group/Vanilla","game_version":"1.20.4","loader":"vanilla"},
+            {"id":"c","name":"Gone","path":"Missing","game_version":"1.20.4","loader":"fabric"},
+            {"id":"d","name":"Odd","path":"My Pack","game_version":"1.8.9","loader":"liteloader"}
+        ]"#;
+        std::fs::write(root.join("profiles.json"), list).unwrap();
+        let got = read_norisk_root(&root);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].name, "My Pack");
+        assert_eq!((got[0].loader.as_str(), got[0].loader_version.as_deref()), ("fabric", Some("0.16.5")));
+        assert_eq!(got[1].loader, "vanilla");
+        assert!(got[1].game_dir.ends_with("Vanilla"));
+
+        // the same data as an object with a "profiles" map; the pinned loader version is used
+        let object = r#"{"profiles":{"a":{"id":"a","name":"Pinned","path":"My Pack","game_version":"1.21.1","loader":"neoforge",
+            "settings":{"use_overwrite_loader_version":true,"overwrite_loader_version":"21.1.172"}}}}"#;
+        std::fs::write(root.join("profiles.json"), object).unwrap();
+        let got = read_norisk_root(&root);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].loader_version.as_deref(), Some("21.1.172"));
+
+        // a folder the user picked: the parent of gg.norisk.client works as well
+        let parent = temp("norisk-parent");
+        std::fs::create_dir_all(parent.join("gg.norisk.client").join("profiles").join("My Pack")).unwrap();
+        std::fs::write(parent.join("gg.norisk.client").join("profiles.json"), object).unwrap();
+        let found = detect_folder(&parent);
+        assert!(found.iter().any(|l| l.name.starts_with("NoRisk Client") && l.instances.len() == 1));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&parent);
+    }
+
+    fn oneclient_fixture(name: &str, columns: &str, row: &str) -> PathBuf {
+        let root = temp(name);
+        std::fs::create_dir_all(root.join("clusters").join("1.21 Fabric")).unwrap();
+        let conn = rusqlite::Connection::open(root.join("launcher.db")).unwrap();
+        conn.execute_batch(&format!(
+            "CREATE TABLE clusters ({columns}); INSERT INTO clusters VALUES ({row}); CREATE TABLE cluster_bundle_choices (a TEXT);"
+        ))
+        .unwrap();
+        root
+    }
+
+    #[test]
+    fn oneclient_database() {
+        let root = oneclient_fixture(
+            "oneclient",
+            "id INTEGER, folder_name TEXT, mc_version TEXT, mc_loader TEXT, mc_loader_version TEXT",
+            "1, '1.21 Fabric', '1.21.1', 'Fabric', '0.16.5'",
+        );
+        let (list, note) = read_oneclient_root(&root);
+        assert!(note.is_none(), "{note:?}");
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "1.21 Fabric");
+        assert_eq!((list[0].mc_version.as_str(), list[0].loader.as_str()), ("1.21.1", "fabric"));
+        assert_eq!(list[0].loader_version.as_deref(), Some("0.16.5"));
+
+        // a layout nobody expected gives a message with the real columns, not a guess
+        let odd = oneclient_fixture("oneclient-odd", "id INTEGER, label TEXT", "1, 'x'");
+        let (list, note) = read_oneclient_root(&odd);
+        assert!(list.is_empty());
+        let note = note.unwrap();
+        assert!(note.contains("columns: id, label"), "{note}");
+        assert!(note.contains("mrpack"));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&odd);
+    }
+
+    #[test]
+    fn multimc_is_found_once() {
+        let a = temp("mmc-a");
+        let inst = a.join("instances").join("Pack");
+        std::fs::create_dir_all(inst.join(".minecraft")).unwrap();
+        std::fs::write(
+            inst.join("mmc-pack.json"),
+            r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"},{"uid":"net.fabricmc.fabric-loader","version":"0.15.7"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(inst.join("instance.cfg"), "name=My Pack\n").unwrap();
+        let got = detect_mmc_roots(&[a.clone(), a.clone(), a.join("missing")]);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].name.as_str(), got[0].loader.as_str()), ("My Pack", "fabric"));
+        let _ = std::fs::remove_dir_all(&a);
+    }
+
+    #[test]
+    fn lunar_uses_the_newest_version() {
+        let lunar = temp("lunar");
+        let game = temp("lunar-game");
+        std::fs::create_dir_all(lunar.join("profiles").join("lunar").join("1.8")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        std::fs::create_dir_all(lunar.join("profiles").join("lunar").join("1.12")).unwrap();
+        std::fs::create_dir_all(lunar.join("profiles").join("lunar").join("readme")).unwrap();
+        let got = detect_lunar_at(&lunar, &game);
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].name.as_str(), got[0].mc_version.as_str()), ("Lunar Client 1.12", "1.12.2"));
+        assert_eq!(lunar_mc_version("1.21"), "1.21");
+        assert!(detect_lunar_at(&lunar, &game.join("missing")).is_empty());
+        let _ = std::fs::remove_dir_all(&lunar);
+        let _ = std::fs::remove_dir_all(&game);
     }
 }
