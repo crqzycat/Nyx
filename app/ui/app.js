@@ -113,9 +113,13 @@ function coverCss(id) {
 }
 
 async function duplicateInstance(id) {
+  const choice = await choiceDialog('Duplicate instance',
+    'Copy the worlds as well? Without worlds the copy has the mods, settings and server list only. Worlds are copied first and removed again, so many large worlds take longer.',
+    [['settings', 'Without worlds'], ['all', 'With worlds', 'primary']]);
+  if (!choice) return;
   setStatus('Copying instance…');
   try {
-    const copy = await invoke('duplicate_instance', { id });
+    const copy = await invoke('duplicate_instance', { id, keepWorlds: choice === 'all' });
     setStatus(t('Created "{0}"', [copy.name]));
   } catch (e) { setStatus(String(e), true); }
   refresh();
@@ -163,6 +167,7 @@ async function stopGame(id) {
 }
 
 async function play(id, world = null) {
+  if (!(await packHintBeforePlay(id))) return;
   games[id] = 'starting';
   updateButtons();
   setStatus(t('{0}: Preparing…', [instName(id)]));
@@ -1058,6 +1063,7 @@ async function openModern(id) {
   M.updates = {};
   M.selected.clear();
   $('#mSearch').value = '';
+  MW.token++; MW.groups = [];
   renderMHeader();
   fillOptions();
   showTab('mdetail');
@@ -1124,6 +1130,7 @@ function setMFilter(f) {
   document.querySelectorAll('#mChips .m-chip').forEach((c) => c.classList.toggle('active', c.dataset.f === f));
   $('#mWorld').style.display = f === 'datapack' ? 'inline-block' : 'none';
   loadContent({ check: true });
+  mwSchedule();
 }
 document.querySelectorAll('#mChips .m-chip').forEach((c) => (c.onclick = () => setMFilter(c.dataset.f)));
 
@@ -1139,6 +1146,7 @@ async function fillWorlds(select, current) {
 
 async function loadContent({ check }) {
   const token = ++M.loadId;
+  loadModProfiles();
   if (M.filter === 'datapack') {
     M.world = await fillWorlds($('#mWorld'), M.world);
     if (token !== M.loadId) return;
@@ -1154,6 +1162,7 @@ async function loadContent({ check }) {
   if (token !== M.loadId) return;
   M.items = lists.flat().sort((a, b) => mName(a).toLowerCase().localeCompare(mName(b).toLowerCase()));
   renderMRows();
+  renderMWeb(); // what is installed now decides the buttons of the Modrinth results
   if (check) checkMUpdates(token);
 }
 $('#mWorld').onchange = () => { M.world = $('#mWorld').value; M.selected.clear(); loadContent({ check: true }); };
@@ -1173,7 +1182,7 @@ function mShown() {
   const q = $('#mSearch').value.trim().toLowerCase();
   return M.items.filter((m) => !q || mName(m).toLowerCase().includes(q) || m.filename.toLowerCase().includes(q));
 }
-$('#mSearch').oninput = () => renderMRows();
+$('#mSearch').oninput = () => { renderMRows(); mwSchedule(); };
 
 const M_COLS = {
   version: { label: 'Version' },
@@ -1335,6 +1344,145 @@ $('#mUpdateAll').onclick = async () => {
   M.selected = new Set(M.items.filter(mHasUpdate).map(mKey));
   await mBulk('update');
 };
+
+// --- mod profiles: saved sets of mods that are on ("PvP", "Building"); switching turns the others off
+const MP = { data: null };
+
+async function loadModProfiles() {
+  const inst = M.inst;
+  if (!inst) return;
+  const show = inst.loader !== 'vanilla' && (M.filter === 'all' || M.filter === 'mod');
+  $('#mProfiles').style.display = show ? '' : 'none';
+  if (!show) return;
+  let data;
+  try { data = await invoke('mod_profiles', { id: inst.id }); } catch (e) { return; }
+  if (!M.inst || M.inst.id !== inst.id) return;
+  MP.data = data;
+  renderModProfiles();
+}
+
+function renderModProfiles() {
+  const d = MP.data || { active: null, dirty: false, profiles: [] };
+  const sel = $('#mProfile');
+  sel.replaceChildren(
+    el('option', { value: '', textContent: tr(d.profiles.length ? 'No profile' : 'Mod profiles') }),
+    ...d.profiles.map((p) => el('option', { value: p.name, textContent: `${p.name} (${p.count})${d.active === p.name && d.dirty ? ` · ${tr('changed')}` : ''}` })),
+    el('option', { value: '\u0000new', textContent: tr('+ Save the mods that are on as a new profile…') }));
+  sel.value = d.active || '';
+  $('#mProfileSave').style.display = d.active ? '' : 'none';
+  $('#mProfileSave').disabled = !d.dirty;
+  $('#mProfileDel').style.display = d.active ? '' : 'none';
+}
+
+async function mpRun(command, args, done) {
+  try {
+    const r = await invoke(command, { id: M.inst.id, ...args });
+    MP.data = r;
+    if (done) done(r);
+  } catch (e) { setStatus(String(e), true); }
+  renderModProfiles();
+  loadContent({ check: false });
+}
+
+$('#mProfile').onchange = async () => {
+  const value = $('#mProfile').value;
+  const d = MP.data || { active: null, dirty: false };
+  if (value === '\u0000new') {
+    const name = await promptDialog('New mod profile', '');
+    renderModProfiles();
+    if (name) await mpRun('mod_profile_save', { name }, () => setStatus(t('Saved profile "{0}"', [name])));
+    return;
+  }
+  if (!value || value === d.active) { renderModProfiles(); return; }
+  if (d.active && d.dirty
+    && !(await confirmDialog('Switch the mod profile?', t('You switched mods on or off since you chose "{0}". Those changes are not saved in the profile. Use "Update profile" first to keep them.', [d.active]), 'Switch'))) {
+    renderModProfiles();
+    return;
+  }
+  await mpRun('mod_profile_apply', { name: value }, (r) => {
+    toast(t('Profile "{0}": {1} mods turned on, {2} turned off', [value, r.enabled, r.disabled]));
+    if (r.missing.length) setStatus(t('{0} mods of this profile are not in the instance any more: {1}', [r.missing.length, r.missing.join(', ')]), true);
+  });
+};
+$('#mProfileSave').onclick = () => mpRun('mod_profile_save', { name: MP.data.active }, () => setStatus(t('Updated profile "{0}"', [MP.data.active])));
+$('#mProfileDel').onclick = async () => {
+  const name = MP.data && MP.data.active;
+  if (!name || !(await confirmDialog('Delete mod profile', t('Delete the profile "{0}"? The mods themselves stay.', [name]), 'Delete'))) return;
+  await mpRun('mod_profile_delete', { name });
+};
+
+// --- Modrinth results under the installed list: what you type in the search box is also searched on Modrinth
+const MW = { timer: null, token: 0, groups: [], q: '', loading: false };
+const MW_LABELS = { mod: 'Mods on Modrinth', resourcepack: 'Resource packs on Modrinth', shader: 'Shaders on Modrinth' };
+
+// Mods and resource packs for "All"; one kind for its own chip. Datapacks need a world, they stay in "Add content".
+function mwKinds() {
+  const loaderOk = M.inst && M.inst.loader !== 'vanilla';
+  if (M.filter === 'datapack') return [];
+  if (M.filter === 'all') return loaderOk ? ['mod', 'resourcepack'] : ['resourcepack'];
+  if (M.filter === 'mod' && !loaderOk) return [];
+  return [M.filter];
+}
+
+function mwSchedule() {
+  clearTimeout(MW.timer);
+  const q = $('#mSearch').value.trim();
+  MW.token++;
+  if (q.length < 2 || !M.inst || !mwKinds().length) { MW.groups = []; MW.loading = false; renderMWeb(); return; }
+  MW.loading = true;
+  renderMWeb();
+  MW.timer = setTimeout(() => mwSearch(q), 450);
+}
+
+async function mwSearch(q) {
+  const inst = M.inst;
+  const token = ++MW.token;
+  MW.q = q;
+  const groups = await Promise.all(mwKinds().map((kind) =>
+    invoke('search_mods_page', { id: inst.id, kind, query: q, offset: 0 })
+      .then((r) => ({ kind, hits: r.hits.slice(0, 6) }))
+      .catch((e) => ({ kind, hits: [], error: String(e) }))));
+  if (token !== MW.token || !M.inst || M.inst.id !== inst.id) return;
+  MW.loading = false;
+  MW.groups = groups;
+  renderMWeb();
+}
+
+function mwInstall(h, kind) {
+  const key = `${M.inst.id}:${kind}::${h.project_id}`;
+  if (BQ.keys.has(key)) return;
+  BQ.keys.add(key);
+  BQ.queue.push({ key, id: M.inst.id, kind, world: null, hit: h });
+  renderMWeb();
+  bProcess();
+}
+
+function renderMWeb() {
+  const box = $('#mWeb');
+  if (!box) return;
+  if (!MW.loading && !MW.groups.length) { box.replaceChildren(); return; }
+  if (MW.loading) { box.replaceChildren(noteEl('Searching Modrinth…')); return; }
+  const have = new Set(M.items.map((m) => `${m.kind}:${m.project_id}`));
+  box.replaceChildren(...MW.groups.map(({ kind, hits, error }) => el('div', { className: 'm-web-group' },
+    el('h4', { className: 'imp-h', textContent: MW_LABELS[kind] || kind }),
+    ...(error ? [noteEl(error)] : hits.length ? [] : [noteEl('Nothing found.')]),
+    ...hits.map((h) => {
+      const key = `${M.inst.id}:${kind}::${h.project_id}`;
+      let label = 'Install';
+      if (have.has(`${kind}:${h.project_id}`)) label = 'Installed';
+      else if (key === BQ.running) label = 'Installing…';
+      else if (BQ.keys.has(key)) label = 'Queued';
+      const btn = el('button', { className: 'primary small', textContent: label, disabled: label !== 'Install', onclick: () => mwInstall(h, kind) });
+      return el('div', { className: 'item' },
+        icon(h.icon_url),
+        el('div', { className: 'grow' },
+          el('div', { className: 't', textContent: h.title }),
+          el('div', { className: 'd', textContent: t('by {0} · {1} downloads', [h.author, fmtCount(h.downloads)]) }),
+          el('div', { className: 'd', textContent: h.description })),
+        btn);
+    }),
+    ...(hits.length ? [el('button', { className: 'm-btn', textContent: 'More results…', onclick: () => { openAdd(); $('#addSearch').value = MW.q; setBKind(kind); } })] : []))));
+}
 
 async function mOpenVersions(m) {
   const info = M.updates[mKey(m)];
@@ -1643,6 +1791,7 @@ function fillOptions() {
   const i = M.inst;
   if (!i) return;
   updateJavaInfo(i.mc_version);
+  updateSyncOptions();
   $('#oName').value = i.name;
   $('#oMin').value = i.min_mem_mb;
   $('#oMax').value = i.max_mem_mb;
@@ -1790,10 +1939,16 @@ async function checkPackUpdate() {
   banner.style.display = 'flex';
 }
 
-async function runModpackUpdate(inst) {
+async function runModpackUpdate(inst, { confirmed = false } = {}) {
   if (games[inst.id]) { setStatus('Stop the instance before updating it', true); return; }
   if (importing) return;
-  if (!(await confirmDialog(t('Update "{0}"?', [inst.name]), 'Files of the old pack version are replaced or removed. Worlds and mods you added yourself stay.', 'Update', 'update'))) return;
+  if (!confirmed && S.data.behavior.confirmDialogs.update !== false) {
+    // the list of changes first; without it (offline, unknown pack data) the plain question
+    const answer = await showPackChanges(inst);
+    if (answer === 'cancel') return;
+    if (answer === 'unavailable'
+      && !(await confirmDialog(t('Update "{0}"?', [inst.name]), 'Files of the old pack version are replaced or removed. Worlds and mods you added yourself stay.', 'Update', 'update'))) return;
+  }
   setImporting(true);
   setStatus('Updating the modpack…');
   try {
@@ -1811,6 +1966,106 @@ async function runModpackUpdate(inst) {
   if (!anyStarting()) $('#bar').style.display = 'none';
   setImporting(false);
   refresh();
+}
+
+// What an update would change: added, changed and removed mods, other files, game and loader versions.
+// Resolves to 'update', 'cancel' or 'unavailable' (no list could be made: offline, unknown pack data).
+async function showPackChanges(inst) {
+  const d = $('#pcDialog');
+  $('#pcTitle').textContent = t('Update "{0}"?', [inst.name]);
+  $('#pcSub').textContent = tr('Looking at what changes…');
+  $('#pcWarn').textContent = '';
+  $('#pcList').replaceChildren();
+  $('#pcGo').disabled = true;
+  return new Promise((resolve) => {
+    let answer = 'cancel';
+    d.onclose = () => resolve(answer);
+    $('#pcCancel').onclick = () => d.close();
+    $('#pcGo').onclick = () => { answer = 'update'; d.close(); };
+    d.showModal();
+    invoke('modpack_changes', { id: inst.id }).then((c) => {
+      if (!d.open) return;
+      renderPackChanges(c);
+      $('#pcGo').disabled = false;
+    }).catch(() => {
+      if (!d.open) return;
+      answer = 'unavailable';
+      d.close();
+    });
+  });
+}
+
+function renderPackChanges(c) {
+  const list = $('#pcList');
+  const m = c.mods;
+  const f = c.files;
+  const files = f.added.items.length + f.changed.items.length + f.removed.items.length + f.added.more + f.changed.more + f.removed.more;
+  $('#pcTitle').textContent = t('{0}: {1} → {2}', [c.title || '', c.from, c.to]);
+  $('#pcSub').textContent = t('{0} mods added, {1} changed, {2} removed. {3} other files change.', [m.added.length, m.changed.length, m.removed.length, files]);
+  $('#pcWarn').textContent = c.game.some((g) => g.name === 'Minecraft')
+    ? tr('The Minecraft version changes. Mods you added yourself may not work with the new version.')
+    : (c.game.length ? tr('The mod loader changes. Mods you added yourself may need a new version.') : '');
+  const section = (title, rows, open = false) => (rows.length
+    ? el('details', { open }, el('summary', { textContent: `${tr(title)} (${rows.length})` }), ...rows)
+    : null);
+  const row = (name, detail) => el('div', { className: 'sync-row' }, el('strong', { textContent: name }), ' ', el('span', { className: 'note', textContent: detail || '' }));
+  const fileRows = (x) => [
+    ...x.items.map((p) => row(p.replace(/^(client-|server-)?overrides\//, ''))),
+    ...(x.more ? [el('div', { className: 'note', textContent: t('… and {0} more', [x.more]) })] : []),
+  ];
+  list.replaceChildren(...[
+    section('Game and loader', c.game.map((g) => row(g.name, `${g.from} → ${g.to}`)), true),
+    section('Added mods', m.added.map((x) => row(x.name, x.version)), m.added.length <= 30),
+    section('Changed mods', m.changed.map((x) => row(x.name, `${x.from} → ${x.to}`)), m.changed.length <= 30),
+    section('Removed mods', m.removed.map((x) => row(x.name, x.version)), m.removed.length <= 30),
+    section('New files of the pack', fileRows(f.added)),
+    section('Changed files of the pack', fileRows(f.changed)),
+    section('Removed files of the pack', fileRows(f.removed)),
+  ].filter(Boolean));
+  if (!list.children.length) list.append(el('p', { className: 'note', textContent: 'The files of the pack are the same. Only the version number changes.' }));
+}
+
+// At the start of a modpack instance: a hint when the pack has an update. The check never waits long, and
+// offline the game just starts. Resolves to true if the game should start now.
+const packChecking = new Set();
+
+async function packHintBeforePlay(id) {
+  const inst = (LIB.list || []).find((i) => i.id === id) || (M.inst && M.inst.id === id ? M.inst : null);
+  if (!inst || !inst.modpack || S.data.behavior.updates.packHint === false) return true;
+  if (packChecking.has(id)) return false;
+  packChecking.add(id);
+  let info = null;
+  try {
+    setStatus(t('{0}: Checking the modpack…', [inst.name]));
+    info = await Promise.race([invoke('check_modpack_update', { id }), new Promise((r) => setTimeout(() => r(null), 3500))]);
+  } catch (e) { info = null; }
+  packChecking.delete(id);
+  if (!info || (S.data.behavior.updates.packSkip || {})[id] === info.latest) return true;
+  let choice;
+  for (;;) {
+    choice = await packHintDialog(inst, info);
+    if (choice !== 'changes') break;
+    if ((await showPackChanges(inst)) === 'update') { choice = 'confirmed'; break; }
+  }
+  if (choice === 'update' || choice === 'confirmed') { runModpackUpdate(inst, { confirmed: choice === 'confirmed' }); return false; }
+  if (choice === 'skip') setCfg('behavior.updates.packSkip', { ...(S.data.behavior.updates.packSkip || {}), [id]: info.latest });
+  if (choice === 'play' || choice === 'skip') return true;
+  setStatus('');
+  return false;
+}
+
+function packHintDialog(inst, info) {
+  const d = $('#phDialog');
+  $('#phTitle').textContent = t('{0}: update available', [info.title || inst.name]);
+  $('#phText').textContent = t('{0} → {1}. Your worlds and the mods you added yourself stay.', [info.current, info.latest]);
+  for (const [btn, value] of [['#phChanges', 'changes'], ['#phSkip', 'skip'], ['#phPlay', 'play'], ['#phUpdate', 'update']]) {
+    $(btn).onclick = () => d.close(value);
+  }
+  return new Promise((resolve) => {
+    d.returnValue = '';
+    d.onclose = () => resolve(d.returnValue || 'cancel');
+    d.showModal();
+  });
 }
 
 // ---------- Modrinth search rows (Home and Discover) ----------

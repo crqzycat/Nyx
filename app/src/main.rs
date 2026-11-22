@@ -2,7 +2,11 @@
 
 mod bedrock;
 mod diag;
+mod modprofiles;
+mod packdiff;
+mod serverbackup;
 mod servers;
+mod syncx;
 mod ui_settings;
 
 use nyx_core::{
@@ -414,6 +418,87 @@ async fn list_mods(
     mods::list(&state.dirs, &instance, kind, world.as_deref()).await.map_err(err)
 }
 
+/// The mods of an instance as the profiles see them (file name and on/off).
+async fn mod_entries(state: &AppState, instance: &Instance) -> Result<Vec<modprofiles::Entry>, String> {
+    let kind: Kind = serde_json::from_value(json!("mod")).map_err(err)?;
+    let list = mods::list(&state.dirs, instance, kind, None).await.map_err(err)?;
+    Ok(list
+        .iter()
+        .filter_map(|m| {
+            let v = serde_json::to_value(m).ok()?;
+            Some(modprofiles::Entry { filename: v["filename"].as_str()?.to_string(), enabled: v["enabled"].as_bool().unwrap_or(true) })
+        })
+        .collect())
+}
+
+fn profiles_path(state: &AppState, instance: &Instance) -> std::path::PathBuf {
+    instance.game_dir(&state.dirs).join("nyx-mod-profiles.json")
+}
+
+/// The mod profiles of an instance: names, the active one and whether it was changed by hand since.
+#[tauri::command]
+async fn mod_profiles(state: State<'_, AppState>, id: String) -> Result<serde_json::Value, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    let entries = mod_entries(&state, &instance).await?;
+    Ok(modprofiles::Profiles::load(&profiles_path(&state, &instance)).view(&entries))
+}
+
+/// Saves the mods that are on right now as a profile (new or replacing one with the same name) and makes it the active one.
+#[tauri::command]
+async fn mod_profile_save(state: State<'_, AppState>, id: String, name: String) -> Result<serde_json::Value, String> {
+    let name = modprofiles::clean_name(&name)?;
+    let _guard = state.mods_lock.lock().await;
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    let entries = mod_entries(&state, &instance).await?;
+    let path = profiles_path(&state, &instance);
+    let mut profiles = modprofiles::Profiles::load(&path);
+    profiles.profiles.insert(name.clone(), modprofiles::current(&entries));
+    profiles.active = Some(name);
+    profiles.save(&path)?;
+    Ok(profiles.view(&entries))
+}
+
+/// Switches to a profile: its mods are turned on, all others off. Nothing is deleted or downloaded.
+#[tauri::command]
+async fn mod_profile_apply(state: State<'_, AppState>, id: String, name: String) -> Result<serde_json::Value, String> {
+    if state.active.lock().await.contains(&id) {
+        return Err("Stop the instance before switching the mod profile".into());
+    }
+    let _guard = state.mods_lock.lock().await;
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    let path = profiles_path(&state, &instance);
+    let mut profiles = modprofiles::Profiles::load(&path);
+    let wanted = profiles.profiles.get(&name).cloned().ok_or_else(|| "This profile does not exist any more".to_string())?;
+    let plan = modprofiles::plan(&mod_entries(&state, &instance).await?, &wanted);
+    for (files, enabled) in [(&plan.disable, false), (&plan.enable, true)] {
+        for file in files {
+            let kind: Kind = serde_json::from_value(json!("mod")).map_err(err)?;
+            mods::set_enabled(&state.dirs, &instance, kind, None, file, enabled).await.map_err(err)?;
+        }
+    }
+    profiles.active = Some(name);
+    profiles.save(&path)?;
+    let mut view = profiles.view(&mod_entries(&state, &instance).await?);
+    view["enabled"] = json!(plan.enable.len());
+    view["disabled"] = json!(plan.disable.len());
+    view["missing"] = json!(plan.missing);
+    Ok(view)
+}
+
+#[tauri::command]
+async fn mod_profile_delete(state: State<'_, AppState>, id: String, name: String) -> Result<serde_json::Value, String> {
+    let _guard = state.mods_lock.lock().await;
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    let path = profiles_path(&state, &instance);
+    let mut profiles = modprofiles::Profiles::load(&path);
+    profiles.profiles.remove(&name);
+    if profiles.active.as_deref() == Some(name.as_str()) {
+        profiles.active = None;
+    }
+    profiles.save(&path)?;
+    Ok(profiles.view(&mod_entries(&state, &instance).await?))
+}
+
 #[tauri::command]
 async fn list_worlds(state: State<'_, AppState>, id: String) -> Result<Vec<String>, String> {
     let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
@@ -593,13 +678,29 @@ async fn save_settings(
     Ok(settings)
 }
 
+/// Folders of a game folder that belong to what was played, not to how the instance is set up.
+const PLAY_DATA: [&str; 6] = ["saves", "screenshots", "logs", "crash-reports", ".nyx-sync", "backups"];
+
+/// Copies an instance. With `keep_worlds` false the copy has the mods, settings and server list but no worlds,
+/// screenshots, logs or sync snapshots.
 #[tauri::command]
-async fn duplicate_instance(state: State<'_, AppState>, id: String) -> Result<Instance, String> {
+async fn duplicate_instance(state: State<'_, AppState>, id: String, keep_worlds: Option<bool>) -> Result<Instance, String> {
     if state.active.lock().await.contains(&id) {
         return Err("Stop the instance before duplicating it".into());
     }
     let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
-    instance.duplicate(&state.dirs).await.map_err(err)
+    let copy = instance.duplicate(&state.dirs).await.map_err(err)?;
+    if keep_worlds == Some(false) {
+        let dir = copy.game_dir(&state.dirs);
+        tauri::async_runtime::spawn_blocking(move || {
+            for sub in PLAY_DATA {
+                let _ = std::fs::remove_dir_all(dir.join(sub));
+            }
+        })
+        .await
+        .map_err(err)?;
+    }
+    Ok(copy)
 }
 
 /// What another instance has that can be copied into this one (preview of the import dialog).
@@ -622,13 +723,33 @@ async fn import_preview(
     }))
 }
 
+fn import_opts(merge_servers: bool) -> syncx::Opts {
+    syncx::Opts {
+        merge_servers,
+        // the lock file of a world and the theme pack, which Nyx makes for every instance itself
+        skip: vec!["session.lock".into(), ui_settings::MENU_PACK_NAME.into()],
+        keep: 5,
+    }
+}
+
+fn sync_opts(doc: &serde_json::Value) -> syncx::Opts {
+    import_opts(syncx::merge_servers_setting(doc))
+}
+
+/// What a copy did, for the toast: the files, their size and whether it can be undone.
+fn applied_json(done: &syncx::Applied) -> serde_json::Value {
+    json!({ "files": done.files, "bytes": done.bytes, "snapshot": done.snapshot.is_some() })
+}
+
 /// Copies settings and files (see `ui_settings::IMPORT_CATEGORIES`) from one instance into another.
+/// Replaced files are kept in a snapshot (see `sync_undo`).
 #[tauri::command]
 async fn import_from_instance(
     state: State<'_, AppState>,
     from_id: String,
     to_id: String,
     categories: Vec<String>,
+    merge_servers: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     if from_id == to_id {
         return Err("Choose another instance".into());
@@ -642,49 +763,264 @@ async fn import_from_instance(
     let from = Instance::load(&state.dirs, &from_id).await.map_err(err)?;
     let to = Instance::load(&state.dirs, &to_id).await.map_err(err)?;
     let (from_dir, to_dir) = (from.game_dir(&state.dirs), to.game_dir(&state.dirs));
-    let st = tauri::async_runtime::spawn_blocking(move || ui_settings::import_from_instance(&from_dir, &to_dir, &categories))
+    let opts = import_opts(merge_servers.unwrap_or(false));
+    let job = syncx::Job { from: from_dir, categories, label: from.name.clone() };
+    let done = tauri::async_runtime::spawn_blocking(move || syncx::apply_jobs(&to_dir, &[job], &opts))
         .await
         .map_err(err)??;
-    Ok(json!({ "files": st.files, "bytes": st.bytes }))
+    Ok(applied_json(&done))
 }
 
-/// Copies the synced settings (Settings > Instance sync) from the source instance into `target_id`.
-/// `None` when there is nothing to do: syncing is off, the target is the source, the source is gone
-/// or its game is running. Modpack instances never get the mod settings (they ship their own).
-async fn sync_from_source(
-    state: &AppState,
-    doc: &serde_json::Value,
-    target_id: &str,
-) -> Result<Option<(String, ui_settings::CopyStats)>, String> {
-    let target = Instance::load(&state.dirs, target_id).await.map_err(err)?;
-    let is_modpack = serde_json::to_value(&target).map(|v| !v["modpack"].is_null()).unwrap_or(false);
-    let Some(plan) = ui_settings::sync_plan(doc, is_modpack) else { return Ok(None) };
-    if plan.source == target_id || state.active.lock().await.contains(&plan.source) {
-        return Ok(None);
+/// An instance of another launcher, only if detection still finds it (the UI cannot name any other folder).
+async fn external_source(
+    launcher: String,
+    game_dir: String,
+    extra: Option<String>,
+) -> Result<launchers::ExternalInstance, String> {
+    let extra: Vec<std::path::PathBuf> = extra.into_iter().map(Into::into).collect();
+    let found = tokio::task::spawn_blocking(move || launchers::detect(&extra)).await.map_err(err)?;
+    found
+        .into_iter()
+        .filter(|l| l.name == launcher)
+        .flat_map(|l| l.instances)
+        .find(|i| i.game_dir == game_dir)
+        .ok_or_else(|| "this instance was not found any more".to_string())
+}
+
+/// What an instance of another launcher has that can be copied into `to_id` (preview of the import dialog).
+#[tauri::command]
+async fn import_preview_external(
+    state: State<'_, AppState>,
+    launcher: String,
+    game_dir: String,
+    extra: Option<String>,
+    to_id: String,
+) -> Result<serde_json::Value, String> {
+    let ext = external_source(launcher, game_dir, extra).await?;
+    let to = Instance::load(&state.dirs, &to_id).await.map_err(err)?;
+    let from_dir = std::path::PathBuf::from(&ext.game_dir);
+    let items = tauri::async_runtime::spawn_blocking(move || ui_settings::import_preview(&from_dir))
+        .await
+        .map_err(err)?;
+    Ok(json!({
+        "items": items,
+        "same_version": ext.mc_version == to.mc_version,
+        "same_loader": Loader::parse(&ext.loader) == to.loader,
+    }))
+}
+
+/// Copies settings and files of an instance of another launcher into `to_id`. The other launcher is not changed.
+#[tauri::command]
+async fn import_from_external(
+    state: State<'_, AppState>,
+    launcher: String,
+    game_dir: String,
+    extra: Option<String>,
+    to_id: String,
+    categories: Vec<String>,
+    merge_servers: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    if state.active.lock().await.contains(&to_id) {
+        return Err("Close the game of this instance before importing".into());
     }
-    let Ok(source) = Instance::load(&state.dirs, &plan.source).await else { return Ok(None) };
-    let (from_dir, to_dir) = (source.game_dir(&state.dirs), target.game_dir(&state.dirs));
-    let categories = plan.categories;
-    let st = tauri::async_runtime::spawn_blocking(move || ui_settings::import_from_instance(&from_dir, &to_dir, &categories))
+    let ext = external_source(launcher.clone(), game_dir, extra).await?;
+    let to = Instance::load(&state.dirs, &to_id).await.map_err(err)?;
+    let to_dir = to.game_dir(&state.dirs);
+    let opts = import_opts(merge_servers.unwrap_or(false));
+    let job = syncx::Job { from: std::path::PathBuf::from(&ext.game_dir), categories, label: format!("{launcher}: {}", ext.name) };
+    let done = tauri::async_runtime::spawn_blocking(move || syncx::apply_jobs(&to_dir, &[job], &opts))
         .await
         .map_err(err)??;
-    Ok(Some((source.name.clone(), st)))
+    Ok(applied_json(&done))
+}
+
+/// Where the synced settings go: one folder and what is copied into it from which instances.
+#[derive(Clone)]
+struct SyncGroup {
+    to_id: String,
+    to_dir: std::path::PathBuf,
+    to_name: String,
+    jobs: Vec<syncx::Job>,
+}
+
+/// What a sync of instance `id` does (Settings > Instance sync).
+/// Forward: `id` takes over the synced settings of its sources.
+/// Reverse: `id` hands its settings back to the sources (used when the game ends).
+/// Empty when syncing is off, `id` is not part of it (never sync, other group or tag), a source is gone
+/// or its game is running. Modpack instances never get the mod settings (they ship their own).
+async fn sync_groups(state: &AppState, doc: &serde_json::Value, id: &str, reverse: bool) -> Result<Vec<SyncGroup>, String> {
+    if !syncx::is_target(doc, id) {
+        return Ok(Vec::new());
+    }
+    let me = Instance::load(&state.dirs, id).await.map_err(err)?;
+    let is_modpack = serde_json::to_value(&me).map(|v| !v["modpack"].is_null()).unwrap_or(false);
+    let my_dir = me.game_dir(&state.dirs);
+    let mut groups = Vec::new();
+    let mut jobs = Vec::new();
+    for plan in syncx::plans(doc, is_modpack) {
+        if plan.source == id || state.active.lock().await.contains(&plan.source) {
+            continue;
+        }
+        let Ok(source) = Instance::load(&state.dirs, &plan.source).await else { continue };
+        let source_dir = source.game_dir(&state.dirs);
+        if reverse {
+            // an instance that is switched off is never written to
+            if syncx::never(doc, &plan.source) {
+                continue;
+            }
+            groups.push(SyncGroup {
+                to_id: plan.source.clone(),
+                to_dir: source_dir,
+                to_name: source.name.clone(),
+                jobs: vec![syncx::Job { from: my_dir.clone(), categories: plan.categories, label: me.name.clone() }],
+            });
+        } else {
+            jobs.push(syncx::Job { from: source_dir, categories: plan.categories, label: source.name.clone() });
+        }
+    }
+    if !reverse && !jobs.is_empty() {
+        groups.push(SyncGroup { to_id: id.to_string(), to_dir: my_dir, to_name: me.name.clone(), jobs });
+    }
+    Ok(groups)
+}
+
+/// Preview of a sync: per destination and category how many files are new, replaced or the same. Nothing is written.
+async fn sync_preview_of(groups: Vec<SyncGroup>, opts: syncx::Opts) -> Result<Vec<serde_json::Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut out = Vec::new();
+        for g in groups {
+            let changes = syncx::plan_jobs(&g.to_dir, &g.jobs, &opts)?;
+            let mut summary = syncx::summarize(&changes);
+            summary["to"] = json!(g.to_name);
+            summary["to_id"] = json!(g.to_id);
+            summary["from"] = json!(g.jobs.iter().map(|j| j.label.clone()).collect::<Vec<_>>().join(", "));
+            out.push(summary);
+        }
+        Ok::<_, String>(out)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Runs a sync. `None` when there was nothing to do (see `sync_groups`).
+async fn run_sync(
+    state: &AppState,
+    doc: &serde_json::Value,
+    id: &str,
+    reverse: bool,
+) -> Result<Option<serde_json::Value>, String> {
+    let groups = sync_groups(state, doc, id, reverse).await?;
+    if groups.is_empty() {
+        return Ok(None);
+    }
+    let opts = sync_opts(doc);
+    let (mut files, mut bytes, mut snapshot) = (0u64, 0u64, false);
+    let (mut from, mut to, mut to_ids) = (Vec::new(), Vec::new(), Vec::new());
+    for g in groups {
+        from.extend(g.jobs.iter().map(|j| j.label.clone()));
+        to.push(g.to_name.clone());
+        to_ids.push(g.to_id.clone());
+        let opts = opts.clone();
+        let done = tauri::async_runtime::spawn_blocking(move || syncx::apply_jobs(&g.to_dir, &g.jobs, &opts))
+            .await
+            .map_err(err)??;
+        files += done.files;
+        bytes += done.bytes;
+        snapshot |= done.snapshot.is_some();
+    }
+    Ok(Some(json!({
+        "from": from.join(", "), "to": to.join(", "), "to_ids": to_ids,
+        "files": files, "bytes": bytes, "snapshot": snapshot, "reverse": reverse,
+    })))
+}
+
+/// The game of `id` just ended: Settings > Instance sync > "When the game ends".
+/// `ask` tells the window to show a preview, `auto` syncs right away. Never fails the caller.
+async fn sync_after_exit(state: &AppState, app: &AppHandle, doc: &serde_json::Value, id: &str) {
+    let mode = syncx::after_exit(doc);
+    if mode == "off" {
+        return;
+    }
+    let reverse = syncx::reverse(doc);
+    let groups = match sync_groups(state, doc, id, reverse).await {
+        Ok(g) if !g.is_empty() => g,
+        _ => return,
+    };
+    let pending = match sync_preview_of(groups, sync_opts(doc)).await {
+        Ok(list) => list.iter().map(|t| t["pending"].as_u64().unwrap_or(0)).sum::<u64>(),
+        Err(e) => {
+            eprintln!("instance sync: {e}");
+            return;
+        }
+    };
+    if pending == 0 {
+        return;
+    }
+    if mode == "ask" {
+        let _ = app.emit("sync", json!({ "id": id, "state": "offer", "reverse": reverse, "pending": pending }));
+        return;
+    }
+    match run_sync(state, doc, id, reverse).await {
+        Ok(Some(result)) => {
+            let _ = app.emit("sync", json!({ "id": id, "state": "done", "reverse": reverse, "result": result }));
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("instance sync: {e}"),
+    }
 }
 
 /// Takes over the synced settings into one instance: right after it was created, or for
-/// "Copy to all instances now". Returns null when there was nothing to copy.
+/// "Copy to all instances now". With `reverse` the instance hands its settings back to the sources instead.
+/// Returns null when there was nothing to copy.
 #[tauri::command]
 async fn sync_instance(
     state: State<'_, AppState>,
     ui: State<'_, UiState>,
     id: String,
+    reverse: Option<bool>,
 ) -> Result<serde_json::Value, String> {
     if state.active.lock().await.contains(&id) {
         return Err("Close the game of this instance before syncing it".into());
     }
     let doc = ui_settings::load(&ui.paths).settings;
-    Ok(match sync_from_source(&state, &doc, &id).await? {
-        Some((from, st)) => json!({ "from": from, "files": st.files, "bytes": st.bytes }),
+    Ok(run_sync(&state, &doc, &id, reverse.unwrap_or(false)).await?.unwrap_or(serde_json::Value::Null))
+}
+
+/// What `sync_instance` would do, without writing anything.
+#[tauri::command]
+async fn sync_preview(
+    state: State<'_, AppState>,
+    ui: State<'_, UiState>,
+    id: String,
+    reverse: Option<bool>,
+) -> Result<serde_json::Value, String> {
+    let reverse = reverse.unwrap_or(false);
+    let doc = ui_settings::load(&ui.paths).settings;
+    let groups = sync_groups(&state, &doc, &id, reverse).await?;
+    let targets = sync_preview_of(groups, sync_opts(&doc)).await?;
+    let pending: u64 = targets.iter().map(|t| t["pending"].as_u64().unwrap_or(0)).sum();
+    Ok(json!({ "reverse": reverse, "pending": pending, "targets": targets }))
+}
+
+/// The snapshots of an instance (newest first): what a sync or an import replaced.
+#[tauri::command]
+async fn sync_snapshots(state: State<'_, AppState>, id: String) -> Result<Vec<serde_json::Value>, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    let dir = instance.game_dir(&state.dirs);
+    tauri::async_runtime::spawn_blocking(move || syncx::list_snapshots(&dir)).await.map_err(err)
+}
+
+/// Puts the files of the newest snapshot back and removes what the sync created. Null when there is none.
+#[tauri::command]
+async fn sync_undo(state: State<'_, AppState>, id: String) -> Result<serde_json::Value, String> {
+    if state.active.lock().await.contains(&id) {
+        return Err("Close the game of this instance before undoing".into());
+    }
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    let dir = instance.game_dir(&state.dirs);
+    let undone = tauri::async_runtime::spawn_blocking(move || syncx::undo(&dir, None)).await.map_err(err)??;
+    Ok(match undone {
+        Some(u) => json!({ "restored": u.restored, "removed": u.removed, "label": u.label }),
         None => serde_json::Value::Null,
     })
 }
@@ -972,6 +1308,36 @@ async fn discover_search(
         .map_err(err)
 }
 
+/// First of these keys that holds a text (the data of the pack comes from `nyx-core`, so the names are looked up).
+fn text_of(v: &serde_json::Value, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|k| v[*k].as_str().filter(|s| !s.is_empty()).map(String::from))
+}
+
+/// What updating a modpack instance would change: added, changed and removed mods, other files of the pack
+/// and the game and loader versions. Nothing is installed.
+#[tauri::command]
+async fn modpack_changes(state: State<'_, AppState>, id: String) -> Result<serde_json::Value, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    let info = modpack::check_modpack_update(&state.client, &instance)
+        .await
+        .map_err(err)?
+        .ok_or_else(|| "There is no update".to_string())?;
+    let info = serde_json::to_value(&info).map_err(err)?;
+    let inst = serde_json::to_value(&instance).map_err(err)?;
+    let pack = &inst["modpack"];
+    let project = text_of(&info, &["project_id", "projectId"]).or_else(|| text_of(pack, &["project_id", "projectId", "project"]));
+    let Some(project) = project else {
+        let keys: Vec<&str> = pack.as_object().map(|o| o.keys().map(String::as_str).collect()).unwrap_or_default();
+        return Err(format!("The pack of this instance has no project (found: {})", keys.join(", ")));
+    };
+    let current_id = text_of(pack, &["version_id", "versionId", "version"]);
+    let current = text_of(&info, &["current"]).or_else(|| text_of(pack, &["version_number"])).unwrap_or_default();
+    let latest = text_of(&info, &["latest"]).ok_or_else(|| "The newest version is not known".to_string())?;
+    let mut changes = packdiff::changes(&state.client, &project, current_id.as_deref(), &current, &latest).await?;
+    changes["title"] = info["title"].clone();
+    Ok(changes)
+}
+
 #[tauri::command]
 async fn check_modpack_update(
     state: State<'_, AppState>,
@@ -1098,8 +1464,8 @@ async fn play(
         }
         // Settings > Instance sync: take over options, server list ... of the source instance before every start.
         // A failure never keeps the game from starting.
-        if ui_settings::sync_before_launch(&doc) {
-            if let Err(e) = sync_from_source(&state, &doc, &id).await {
+        if syncx::before_launch(&doc) {
+            if let Err(e) = run_sync(&state, &doc, &id, false).await {
                 eprintln!("instance sync: {e}");
             }
         }
@@ -1187,6 +1553,8 @@ async fn play(
                     "status",
                     json!({ "id": id, "state": "exited", "crashed": crashed, "code": code }),
                 );
+                // Settings > Instance sync > "When the game ends"; the settings are read again, they may have changed
+                sync_after_exit(&state, &app, &ui_settings::load(&ui.paths).settings, &id).await;
                 if !launch.post.is_empty() {
                     let _ = run_hook(&launch.post, &game_dir, &launch, &id, &instance.name, &instance.mc_version).await;
                 }
@@ -1754,14 +2122,56 @@ async fn server_set_properties(srv: Srv<'_>, id: String, values: HashMap<String,
 }
 
 #[tauri::command]
+async fn server_backup_now(srv: Srv<'_>, id: String) -> Result<serde_json::Value, String> {
+    let srv = srv.inner().clone();
+    srv.backup_now(&id, "manual").await
+}
+
+#[tauri::command]
+async fn server_backups(srv: Srv<'_>, id: String) -> Result<Vec<serde_json::Value>, String> {
+    srv.backups(&id)
+}
+
+#[tauri::command]
+async fn server_backup_delete(srv: Srv<'_>, id: String, name: String) -> Result<(), String> {
+    srv.backup_delete(&id, &name)
+}
+
+#[tauri::command]
+async fn server_backup_restore(srv: Srv<'_>, id: String, name: String) -> Result<(), String> {
+    let srv = srv.inner().clone();
+    srv.backup_restore(&id, &name).await
+}
+
+/// Backup and restart settings of a server (only the keys that are given).
+#[tauri::command]
+async fn server_set_backup(srv: Srv<'_>, id: String, values: serde_json::Value) -> Result<serde_json::Value, String> {
+    srv.set_backup(&id, &values)
+}
+
+/// Stops the server, backs up the world (if switched on) and starts it again.
+#[tauri::command]
+async fn server_restart(srv: Srv<'_>, id: String) -> Result<(), String> {
+    let srv = srv.inner().clone();
+    srv.restart(&id, false)
+}
+
+/// The window tells the time zone (minutes east of UTC): schedules use the local time.
+#[tauri::command]
+fn server_timezone(srv: Srv<'_>, minutes: i32) {
+    srv.set_timezone(minutes);
+}
+
+#[tauri::command]
 async fn server_open_folder(srv: Srv<'_>, id: String, sub: Option<String>) -> Result<(), String> {
     let mut dir = srv.data_dir(&id)?;
     // only the folders the page offers, never a free path
     if let Some(sub) = sub.as_deref().filter(|s| !s.is_empty()) {
-        if !["plugins", "mods", "world", "logs"].contains(&sub) {
+        if !["plugins", "mods", "world", "logs", "backups"].contains(&sub) {
             return Err("Unknown folder".into());
         }
-        dir = dir.join(sub);
+        // the backups are next to the server folder, not inside it
+        dir = if sub == "backups" { srv.backups_path(&id)? } else { dir.join(sub) };
     }
     std::fs::create_dir_all(&dir).map_err(err)?;
     open_with_system(dir.as_os_str())?;
@@ -1822,7 +2232,15 @@ fn main() {
                 let _ = handle.emit(event, payload);
             });
             let client = app.state::<AppState>().client.clone();
-            app.manage(Servers::new(servers_root, client, emit));
+            let servers = Servers::new(servers_root, client, emit);
+            app.manage(servers.clone());
+            // scheduled restarts and automatic backups of running servers
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    servers.tick().await;
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1840,6 +2258,11 @@ fn main() {
             detect_launchers,
             import_external,
             check_modpack_update,
+            mod_profiles,
+            mod_profile_save,
+            mod_profile_apply,
+            mod_profile_delete,
+            modpack_changes,
             update_modpack,
             play,
             stop,
@@ -1869,7 +2292,12 @@ fn main() {
             duplicate_instance,
             import_preview,
             import_from_instance,
+            import_preview_external,
+            import_from_external,
             sync_instance,
+            sync_preview,
+            sync_snapshots,
+            sync_undo,
             bedrock_state,
             bedrock_create,
             bedrock_rename,
@@ -1949,6 +2377,13 @@ fn main() {
             server_properties,
             server_set_properties,
             server_open_folder,
+            server_backup_now,
+            server_backups,
+            server_backup_delete,
+            server_backup_restore,
+            server_set_backup,
+            server_restart,
+            server_timezone,
             server_local_ip,
             server_content_search,
             server_content_install,

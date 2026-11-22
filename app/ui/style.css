@@ -163,6 +163,10 @@
   .m-pane.active { display:block; }
   .m-toolbar { display:flex; gap:10px; margin-bottom:12px; flex-wrap:wrap; }
   .m-toolbar input { flex:1; min-width:180px; }
+  .m-profiles { display:inline-flex; gap:8px; align-items:center; }
+  .m-web { margin-top:16px; display:flex; flex-direction:column; gap:8px; }
+  .m-web .m-web-group { display:flex; flex-direction:column; gap:8px; align-items:flex-start; }
+  .m-web .m-web-group .item { align-self:stretch; }
   .m-chips { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; align-items:center; }
   .m-chip { background:var(--card-s); border:var(--bw) solid var(--line); color:var(--dim); border-radius:calc(999px * var(--rs)); padding:6px 14px; font-size:calc(13px * var(--fz)); }
   .m-chips select { display:none; border-radius:calc(999px * var(--rs)); padding:6px 12px; }
@@ -376,6 +380,10 @@
   #toasts { position:fixed; right:18px; bottom:70px; z-index:95; display:flex; flex-direction:column; gap:8px; pointer-events:none; }
   .toast { background:var(--panel); border:1px solid var(--accent); border-radius:calc(12px * var(--rs)); padding:10px 14px; box-shadow:0 8px 28px rgba(0,0,0,.45); max-width:340px; }
   .toast.err { border-color:var(--danger); }
+  .toast .toast-act { pointer-events:auto; margin-left:6px; padding:2px 10px; border-radius:calc(8px * var(--rs)); border:1px solid var(--accent); background:transparent; color:var(--accent); cursor:pointer; font:inherit; }
+  .sync-row { margin:6px 0 10px; }
+  .sync-row .note { margin-top:2px; }
+  .toast .toast-act:hover { background:var(--accent); color:var(--bg, #000); }
 
   /* quick search */
   #qs { position:fixed; inset:0; z-index:100; background:rgba(0,0,0,.5); display:flex; justify-content:center; align-items:flex-start; padding-top:12vh; }
@@ -606,6 +614,9 @@
   .srv-log .cmd { color:#7dd3fc; }
   .srv-log .warn { color:#fbbf24; }
   .srv-log .err { color:#f87171; }
+  .srv-cmdbtns, .srv-players { display:flex; flex-wrap:wrap; gap:6px; }
+  .srv-players:empty { display:none; }
+  .srv-cmdbtns .m-chip:disabled, .srv-players .m-chip:disabled { opacity:.45; cursor:default; }
   .srv-cmdrow { display:flex; gap:10px; }
   .srv-cmdrow input { flex:1; font-family:Consolas, "DejaVu Sans Mono", monospace; }
   .srv-settings { display:flex; flex-direction:column; gap:calc(16px * var(--d)); }

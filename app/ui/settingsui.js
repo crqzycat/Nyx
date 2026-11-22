@@ -590,7 +590,8 @@ function buildBehavior(box) {
     panel('Updates',
       swCtl('Check for updates on start', 'behavior.updates.checkOnStart'),
       ctl('Check regularly', intervalSel),
-      swCtl('Install mod updates automatically', 'behavior.updates.autoUpdateMods', null, 'Mods, resource packs and shaders of instances that are not running. Modpacks always ask first.')),
+      swCtl('Install mod updates automatically', 'behavior.updates.autoUpdateMods', null, 'Mods, resource packs and shaders of instances that are not running. Modpacks always ask first.'),
+      swCtl('Hint at the start when a modpack has an update', 'behavior.updates.packHint', null, 'Looks at the pack when you press Play. Without internet the game just starts, and the check never waits longer than a few seconds. You can skip a version once and are not asked about it again.')),
     panel('Confirmations',
       swCtl('Ask before deleting', 'behavior.confirmDialogs.delete', null, 'Instances, files, mods, accounts and themes.'),
       swCtl('Ask before updating', 'behavior.confirmDialogs.update', null, 'Modpack updates and changing the installation.')));
@@ -660,46 +661,107 @@ function buildShortcuts(box) {
 
 // ---------- backup ----------
 // ---------- instance sync ----------
-// One instance is the source. Its settings are copied into the others: when you create one, and
-// optionally before every start. Mods and worlds are never synced automatically (see SYNC_CATEGORIES in ui_settings.rs).
+// One instance is the source, its settings are copied into the others: when you create one, before every
+// start and/or when a game ends (with a preview, optionally the other way round). Every replaced file is kept
+// in a snapshot, so a sync can be undone. Mods and worlds are never synced automatically (see syncx.rs).
 const SYNC_CATS = [
-  ['options', 'Game settings', 'Controls, video and sound options'],
+  ['options', 'All game settings', 'Controls, video and sound in one go'],
+  ['options_keys', 'Controls', 'Only the key bindings'],
+  ['options_video', 'Video', 'Render distance, field of view, graphics, frame rate and similar'],
+  ['options_sound', 'Sound', 'Volumes and subtitles'],
   ['servers', 'Server list', 'The servers of the Multiplayer screen'],
   ['resourcepacks', 'Resource packs', 'The packs in the resourcepacks folder'],
   ['shaders', 'Shader packs', 'With their settings'],
   ['config', 'Mod settings', 'The config folder. Modpack instances keep their own.'],
 ];
+const SYNC_EVERYTHING = ['options', 'servers', 'resourcepacks', 'shaders', 'config'];
 const SYNC_CREATE = [['ask', 'Ask me'], ['always', 'Copy automatically'], ['never', 'Do nothing']];
+const SYNC_EXIT = [['off', 'Never'], ['ask', 'Ask me, with a preview'], ['auto', 'Copy automatically']];
+const SYNC_TARGETS = [['all', 'All instances'], ['selected', 'Only the ones I pick'], ['group', 'One group'], ['tag', 'One tag']];
 const syncCatName = (k) => tr((SYNC_CATS.find(([c]) => c === k) || [k, k])[1]);
+
+// Whether any category has a source (the default one or its own)
+const syncHasSource = (s) => !!s.source || (s.categories || []).some((k) => s.sources && s.sources[k]);
 
 async function buildSync(box) {
   let all = [];
   try { all = await invoke('list_instances'); } catch (e) { setStatus(String(e), true); }
   const s = S.data.instanceSync;
-  if (s.source && !all.some((i) => i.id === s.source)) setCfg('instanceSync.source', '');
+  const known = (id) => all.some((i) => i.id === id);
+  if (s.source && !known(s.source)) setCfg('instanceSync.source', '');
+  if (!s.sources || typeof s.sources !== 'object') s.sources = {};
+  for (const k of SYNC_CATS.map(([c]) => c)) if (typeof s.sources[k] !== 'string' || (s.sources[k] && !known(s.sources[k]))) s.sources[k] = '';
   const rebuild = () => buildSync(box);
+  const label = (i) => `${i.name} · ${i.mc_version} · ${LOADER_NAMES[i.loader] || i.loader}`;
 
-  const sourceOpts = [['', tr('None (sync is off)')], ...all.map((i) => [i.id, `${i.name} · ${i.mc_version} · ${LOADER_NAMES[i.loader] || i.loader}`])];
+  const sourceOpts = [['', tr('None (sync is off)')], ...all.map((i) => [i.id, label(i)])];
+  const takeAll = el('button', { className: 'm-btn', textContent: 'Take everything from the source', disabled: !s.source,
+    onclick: () => { setCfg('instanceSync.categories', [...SYNC_EVERYTHING]); setCfg('instanceSync.sources', {}); rebuild(); } });
   const panels = [panel('Source instance',
     selCtl('Take settings from', 'instanceSync.source', sourceOpts, rebuild,
-      'This instance is the template. Its settings are copied into all your other instances.'))];
+      'This instance is the template. Its settings are copied into the other instances.'),
+    ctl('Everything from one instance', takeAll, 'Turns on all categories and removes the sources chosen per category.'))];
 
-  if (S.data.instanceSync.source) {
-    const catBox = el('div', { className: 'ctl' },
-      el('div', { className: 'l' }, el('span', { textContent: 'Copy these' }),
-        el('small', { textContent: 'Mods and worlds are not part of this because they depend on the Minecraft version. You can still copy them by hand from the instance page.' })),
-      checkGroup('instanceSync.categories', SYNC_CATS.map(([k, l]) => [k, tr(l)]), rebuild));
-    panels.push(panel('What is synced', catBox,
-      el('div', { className: 'note', textContent: 'Same-named files in the other instances are replaced. A replaced single file such as options.txt is kept as .bak next to it. An instance with another Minecraft version may reset settings it does not understand.' })));
+  const catBox = el('div', { className: 'ctl' },
+    el('div', { className: 'l' }, el('span', { textContent: 'Copy these' }),
+      el('small', { textContent: 'Mods and worlds are not part of this because they depend on the Minecraft version. You can still copy them by hand from the instance page.' })),
+    checkGroup('instanceSync.categories', SYNC_CATS.map(([k, l]) => [k, tr(l)]), rebuild));
+  const whatPanel = panel('What is synced', catBox,
+    el('div', { className: 'note', textContent: 'Same-named files in the other instances are replaced. Every replaced file is kept in a snapshot first, so you can undo the last sync in the options of the instance. An instance with another Minecraft version may reset settings it does not understand.' }));
+  if (s.categories.includes('servers')) {
+    whatPanel.append(selCtl('Server list', 'instanceSync.serverList', [['merge', tr('Add the servers that are missing')], ['replace', tr('Replace the list')]], null,
+      'Adding keeps the servers of the other instance and only appends new addresses.'));
+  }
+  panels.push(whatPanel);
 
-    const others = all.filter((i) => i.id !== S.data.instanceSync.source);
-    const nowBtn = el('button', { className: 'm-btn', textContent: 'Copy to all instances now', disabled: !others.length || !S.data.instanceSync.categories.length, onclick: () => syncAllNow(all, nowBtn) });
-    panels.push(panel('When it is synced',
+  if (s.categories.length) {
+    const own = s.categories.map((k) => selCtl(syncCatName(k), `instanceSync.sources.${k}`,
+      [['', s.source ? tr('Default source') : tr('No source')], ...all.map((i) => [i.id, label(i)])], rebuild));
+    panels.push(panel('Source per category', el('div', { className: 'note', textContent: 'Take a category from another instance, for example the controls from one and the video settings from another.' }), ...own));
+  }
+
+  if (syncHasSource(s)) {
+    const t = s.targets;
+    const targetCtl = [selCtl('Instances', 'instanceSync.targets.mode', SYNC_TARGETS.map(([v, l]) => [v, tr(l)]), rebuild,
+      'Which instances take part. A source is never overwritten by itself.')];
+    if (t.mode === 'selected') {
+      const picks = all.filter((i) => i.id !== s.source);
+      targetCtl.push(picks.length
+        ? ctl('Take part', checkGroup('instanceSync.targets.ids', picks.map((i) => [i.id, i.name]), null))
+        : el('div', { className: 'note', textContent: 'There is no other instance.' }));
+    } else if (t.mode === 'group') {
+      const groups = S.data.library.groups || [];
+      targetCtl.push(groups.length
+        ? selCtl('Group', 'instanceSync.targets.group', [['', tr('Choose a group')], ...groups.map((g) => [g.id, g.name])], null)
+        : el('div', { className: 'note', textContent: 'You have no groups yet. Create one in the library with + Group.' }));
+    } else if (t.mode === 'tag') {
+      const tags = allTags();
+      targetCtl.push(tags.length
+        ? selCtl('Tag', 'instanceSync.targets.tag', [['', tr('Choose a tag')], ...tags.map((x) => [x, x])], null)
+        : el('div', { className: 'note', textContent: 'No instance has a tag yet.' }));
+    }
+    const off = (s.never || []).filter(known).length;
+    targetCtl.push(el('div', { className: 'note', textContent: off
+      ? t('{0} instance(s) are switched off and never take part (instance options > Instance sync).', [off])
+      : 'You can switch an instance off in its options (Instance sync). It then never takes part.' }));
+    panels.push(panel('Which instances take part', ...targetCtl));
+
+    const others = all.filter((i) => i.id !== s.source);
+    const nowBtn = el('button', { className: 'm-btn', textContent: 'Preview and copy now', disabled: !others.length || !s.categories.length, onclick: () => syncAllNow(all, nowBtn) });
+    const when = [
       selCtl('New instance', 'instanceSync.onCreate', SYNC_CREATE.map(([v, l]) => [v, tr(l)]), null,
         'What happens right after you create an instance.'),
       swCtl('Before every start', 'instanceSync.beforeLaunch', null,
         'Takes over the settings of the source each time an instance starts. Changes you make in another instance are replaced by the source at the next start. The source itself is never changed.'),
-      ctl('Right now', nowBtn, 'Skips instances whose game is running.')));
+      selCtl('When a game ends', 'instanceSync.afterExit', SYNC_EXIT.map(([v, l]) => [v, tr(l)]), rebuild,
+        'Right after you close the game. With a preview you see what would change before anything is written.'),
+    ];
+    if (s.afterExit !== 'off') {
+      when.push(swCtl('Reverse direction', 'instanceSync.reverse', null,
+        'At the end of a game the instance hands its settings back to the source instead of taking them. With "Before every start" a change you make in any instance reaches all the others.'));
+    }
+    when.push(ctl('Right now', nowBtn, 'Shows what would change in every instance first. Skips instances whose game is running.'));
+    panels.push(panel('When it is synced', ...when));
   } else {
     panels.push(el('div', { className: 'note', textContent: 'Choose a source instance to turn this on.' }));
   }
@@ -708,31 +770,42 @@ async function buildSync(box) {
 
 async function syncAllNow(all, btn) {
   const src = all.find((i) => i.id === S.data.instanceSync.source);
-  if (!src) return;
-  const targets = all.filter((i) => i.id !== src.id);
-  if (!(await confirmDialog('Copy to all instances?', t('The settings of \"{0}\" replace the same-named files in {1} other instances.', [src.name, targets.length]), 'Copy'))) return;
+  const targets = all.filter((i) => i.id !== (src && src.id));
   await flushSettings();
   btn.disabled = true;
-  let done = 0, failed = 0;
-  for (const [n, inst] of targets.entries()) {
-    setStatus(t('Copying to {0}: {1}/{2}', [inst.name, n + 1, targets.length]));
-    try { await invoke('sync_instance', { id: inst.id }); done++; } catch (e) { failed++; }
+  setStatus('Looking at the files…');
+  let pending = 0, bytes = 0, inst = 0;
+  for (const i of targets) {
+    try {
+      const p = await invoke('sync_preview', { id: i.id, reverse: false });
+      if (p.pending) { pending += p.pending; inst++; bytes += p.targets.reduce((n, x) => n + (x.bytes || 0), 0); }
+    } catch (e) { /* an instance that cannot be read is skipped below as well */ }
   }
   btn.disabled = false;
-  setStatus(failed ? t('Copied into {0} of {1} instances, {2} could not be updated (is the game running?)', [done, targets.length, failed]) : t('Copied the settings of {0} into {1} instances', [src.name, done]), !!failed);
+  setStatus('');
+  if (!pending) { toast(t('Everything is already the same. Nothing to copy.')); return; }
+  if (!(await confirmDialog('Copy to all instances?', t('{0} files ({1}) in {2} instances would be new or replaced. Replaced files are kept, so each instance can undo it.', [pending, fmtSize(bytes), inst]), 'Copy'))) return;
+  btn.disabled = true;
+  let done = 0, failed = 0, files = 0;
+  for (const [n, i] of targets.entries()) {
+    setStatus(t('Copying to {0}: {1}/{2}', [i.name, n + 1, targets.length]));
+    try { const r = await invoke('sync_instance', { id: i.id }); if (r) { done++; files += r.files; } } catch (e) { failed++; }
+  }
+  btn.disabled = false;
+  setStatus(failed ? t('Copied into {0} of {1} instances, {2} could not be updated (is the game running?)', [done, targets.length, failed]) : t('Copied {0} files into {1} instances', [files, done]), !!failed);
 }
 
 // Called right after an instance was created. Asks or copies on its own, depending on the setting.
 async function offerInstanceSync(inst) {
   const s = S.data.instanceSync;
-  if (!inst || !s || !s.source || s.source === inst.id || s.onCreate === 'never' || !(s.categories || []).length) return;
-  let all = [];
-  try { all = await invoke('list_instances'); } catch (e) { return; }
-  const src = all.find((i) => i.id === s.source);
-  if (!src) return;
+  if (!inst || !s || s.onCreate === 'never' || !(s.categories || []).length || !syncHasSource(s)) return;
+  let p;
+  try { p = await invoke('sync_preview', { id: inst.id, reverse: false }); } catch (e) { return; }
+  if (!p.pending) return; // not part of the sync, or already the same
   if (s.onCreate === 'ask') {
     const what = s.categories.map(syncCatName).join(', ');
-    if (!(await confirmDialog('Copy your settings?', t('Copy {0} from \"{1}\" into \"{2}\"?', [what, src.name, inst.name]), 'Copy'))) return;
+    const from = [...new Set(p.targets.map((x) => x.from))].join(', ');
+    if (!(await confirmDialog('Copy your settings?', t('Copy {0} from \"{1}\" into \"{2}\"?', [what, from, inst.name]), 'Copy'))) return;
   }
   try {
     const r = await invoke('sync_instance', { id: inst.id });

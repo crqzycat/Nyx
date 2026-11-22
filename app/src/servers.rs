@@ -7,11 +7,13 @@
 //!   * `<root>/runtimes/java-<major>/`     Java runtimes that Nyx downloaded itself (Eclipse Temurin)
 //!
 //! This file does not depend on Tauri: events go through the `Emit` callback.
-//! Events: `server-status` {id, state, players, ...}, `server-log` {id, line}, `server-progress` {id, done, total, label}.
+//! Events: `server-status` {id, state, players, ...}, `server-log` {id, line}, `server-progress` {id, done, total, label},
+//! `server-backup` {id, state: start|done|error|restored, ...}.
 //! States: stopped, installing, preparing (getting Java), starting, running, stopping.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -21,6 +23,8 @@ use sha1::Sha1;
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
+
+use crate::serverbackup;
 
 pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
 
@@ -62,10 +66,53 @@ pub struct Meta {
     pub created: u64,
     #[serde(default)]
     pub last_started: u64,
+    #[serde(default)]
+    pub backup: BackupCfg,
 }
 
 fn default_memory() -> u32 {
     2048
+}
+
+/// Backups and restarts of one server (part of server.json).
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct BackupCfg {
+    /// Back up the world after the server stopped for a restart and before it starts again.
+    #[serde(default = "yes")]
+    pub on_restart: bool,
+    /// Back up a running server every N hours (0 = off).
+    #[serde(default)]
+    pub interval_hours: u32,
+    /// How many automatic backups are kept.
+    #[serde(default = "default_keep")]
+    pub keep: u32,
+    /// Restart every day at this local time, `HH:MM` (empty = off).
+    #[serde(default)]
+    pub restart_at: String,
+    /// Tell the players a minute before a scheduled restart.
+    #[serde(default = "yes")]
+    pub restart_warn: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn default_keep() -> u32 {
+    5
+}
+
+impl Default for BackupCfg {
+    fn default() -> Self {
+        BackupCfg { on_restart: true, interval_hours: 0, keep: default_keep(), restart_at: String::new(), restart_warn: true }
+    }
+}
+
+/// `HH:MM` as minutes since midnight.
+fn parse_hhmm(t: &str) -> Option<u32> {
+    let (h, m) = t.trim().split_once(':')?;
+    let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
 }
 
 /// A plugin or mod that was installed from Modrinth (kept in `content.json` next to `server.json`).
@@ -237,6 +284,14 @@ struct Inner {
     run: HashMap<String, Run>,
     players: HashMap<String, Vec<String>>,
     logs: HashMap<String, VecDeque<String>>,
+    /// how often "Saved the game" appeared in the console (a backup waits for the next one)
+    saves: HashMap<String, u64>,
+    /// servers with a backup, restore or restart in progress
+    busy: HashSet<String>,
+    /// the day (local) of the last scheduled restart, so it runs once
+    restart_day: HashMap<String, i64>,
+    /// when the last automatic backup was tried (a failed one is not retried every 30 seconds)
+    last_try: HashMap<String, u64>,
 }
 
 pub struct Servers {
@@ -245,6 +300,8 @@ pub struct Servers {
     emit: Emit,
     inner: Mutex<Inner>,
     content_lock: tokio::sync::Mutex<()>,
+    /// minutes east of UTC, set by the window (schedules use the local time)
+    tz_minutes: AtomicI32,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -610,7 +667,7 @@ struct Download {
 
 impl Servers {
     pub fn new(root: PathBuf, client: reqwest::Client, emit: Emit) -> Arc<Self> {
-        Arc::new(Servers { root, client, emit, inner: Mutex::new(Inner::default()), content_lock: tokio::sync::Mutex::new(()) })
+        Arc::new(Servers { root, client, emit, inner: Mutex::new(Inner::default()), content_lock: tokio::sync::Mutex::new(()), tz_minutes: AtomicI32::new(0) })
     }
 
     fn st(&self) -> MutexGuard<'_, Inner> {
@@ -711,6 +768,9 @@ impl Servers {
             return;
         }
         self.log(id, &line);
+        if line.contains("Saved the game") || line.contains("Saved the world") {
+            *self.st().saves.entry(id.to_string()).or_insert(0) += 1;
+        }
         if line.contains("Done (") && line.contains("For help, type") && self.state_of(id) == "starting" {
             self.set_state(id, "running");
         }
@@ -1130,6 +1190,10 @@ impl Servers {
             "memoryMb": m.memory_mb, "javaPath": m.java_path, "extraArgs": m.extra_args, "javaMajor": m.java_major,
             "created": m.created, "lastStarted": m.last_started, "port": port,
             "eula": self.eula_ok(&m.id), "state": state, "players": players,
+            "backup": {
+                "onRestart": m.backup.on_restart, "intervalHours": m.backup.interval_hours, "keep": m.backup.keep,
+                "restartAt": m.backup.restart_at, "restartWarn": m.backup.restart_warn,
+            },
         })
     }
 
@@ -1326,6 +1390,7 @@ impl Servers {
             java_major: 0,
             created: now(),
             last_started: 0,
+            backup: BackupCfg::default(),
         };
         self.begin(&id, "installing")?;
         let result = async {
@@ -1477,6 +1542,7 @@ impl Servers {
             java_major: 0,
             created: now(),
             last_started: 0,
+            backup: BackupCfg::default(),
         };
         self.install_jar(&mut meta, Some(hint.as_str())).await?;
         self.save(&meta)?;
@@ -2001,6 +2067,265 @@ impl Servers {
                 Ok(())
             }
             None => Err("The server is not running".into()),
+        }
+    }
+
+    // ----- backups and restarts -----
+
+    fn backups_dir(&self, id: &str) -> PathBuf {
+        self.dir(id).join("backups")
+    }
+
+    /// The folder with the backups of a server (for "Open folder").
+    pub fn backups_path(&self, id: &str) -> Result<PathBuf, String> {
+        if !valid_id(id) {
+            return Err("Unknown server".into());
+        }
+        Ok(self.backups_dir(id))
+    }
+
+    fn level_name(&self, id: &str) -> String {
+        serverbackup::safe_level(&prop_get(&self.props_lines(id), "level-name").unwrap_or_default())
+    }
+
+    /// One backup, restore or restart at a time per server.
+    fn claim(&self, id: &str) -> Result<(), String> {
+        if !self.st().busy.insert(id.to_string()) {
+            return Err("A backup, restore or restart of this server is already running".into());
+        }
+        Ok(())
+    }
+
+    fn release(&self, id: &str) {
+        self.st().busy.remove(id);
+    }
+
+    pub fn set_timezone(&self, minutes_east: i32) {
+        self.tz_minutes.store(minutes_east.clamp(-14 * 60, 14 * 60), Ordering::Relaxed);
+    }
+
+    /// Changes the backup and restart settings (only the keys that are given).
+    pub fn set_backup(&self, id: &str, v: &Value) -> Result<Value, String> {
+        let mut m = self.load(id)?;
+        let c = &mut m.backup;
+        if let Some(b) = v["onRestart"].as_bool() {
+            c.on_restart = b;
+        }
+        if let Some(n) = v["intervalHours"].as_u64() {
+            if n > 168 {
+                return Err("Choose at most one backup per week".into());
+            }
+            c.interval_hours = n as u32;
+        }
+        if let Some(n) = v["keep"].as_u64() {
+            if !(1..=100).contains(&n) {
+                return Err("Keep between 1 and 100 backups".into());
+            }
+            c.keep = n as u32;
+        }
+        if let Some(t) = v["restartAt"].as_str() {
+            let t = t.trim();
+            c.restart_at = match (t.is_empty(), parse_hhmm(t)) {
+                (true, _) => String::new(),
+                (false, Some(min)) => format!("{:02}:{:02}", min / 60, min % 60),
+                (false, None) => return Err("Enter the time as HH:MM, for example 04:00".into()),
+            };
+        }
+        if let Some(b) = v["restartWarn"].as_bool() {
+            c.restart_warn = b;
+        }
+        self.save(&m)?;
+        Ok(self.view(&m))
+    }
+
+    pub fn backups(&self, id: &str) -> Result<Vec<Value>, String> {
+        self.load(id)?;
+        Ok(serverbackup::list(&self.backups_dir(id)).iter().map(|b| b.to_json()).collect())
+    }
+
+    pub fn backup_delete(&self, id: &str, name: &str) -> Result<(), String> {
+        self.load(id)?;
+        serverbackup::delete(&self.backups_dir(id), name)
+    }
+
+    /// Backs up the world now. A running server is asked to save first and kept from writing while the
+    /// files are copied (`save-off`, `save-all flush`, `save-on`), so the backup is consistent.
+    pub async fn backup_now(self: &Arc<Self>, id: &str, label: &str) -> Result<Value, String> {
+        self.load(id)?;
+        self.claim(id)?;
+        let result = self.backup_inner(id, label).await;
+        self.release(id);
+        result
+    }
+
+    async fn backup_inner(self: &Arc<Self>, id: &str, label: &str) -> Result<Value, String> {
+        let meta = self.load(id)?;
+        let state = self.state_of(id);
+        if state != "running" && state != "stopped" {
+            return Err("Wait until the server has started or stopped".into());
+        }
+        let hot = state == "running";
+        let (data, backups, level) = (self.dir(id).join("data"), self.backups_dir(id), self.level_name(id));
+        (self.emit)("server-backup", json!({ "id": id, "state": "start", "label": label }));
+        self.log(id, "[Nyx] Backing up the world…");
+        if hot {
+            let before = self.st().saves.get(id).copied().unwrap_or(0);
+            let _ = self.send(id, "save-off");
+            let _ = self.send(id, "save-all flush");
+            let mut waited = 0;
+            while self.st().saves.get(id).copied().unwrap_or(0) <= before && waited < 600 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                waited += 1;
+            }
+            if self.st().saves.get(id).copied().unwrap_or(0) <= before {
+                let _ = self.send(id, "save-on");
+                let e = "The server did not confirm that it saved the world".to_string();
+                self.log(id, &format!("[Nyx] Backup failed: {e}"));
+                (self.emit)("server-backup", json!({ "id": id, "state": "error", "message": e }));
+                return Err(e);
+            }
+        }
+        let label_owned = label.to_string();
+        let (d, b, l) = (data.clone(), backups.clone(), level.clone());
+        let made = tokio::task::spawn_blocking(move || serverbackup::create(&d, &b, &l, &label_owned, now()))
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r);
+        if hot {
+            let _ = self.send(id, "save-on");
+        }
+        match made {
+            Ok(b) => {
+                let removed = serverbackup::prune(&backups, meta.backup.keep as usize);
+                self.log(id, &format!("[Nyx] Backup saved: {} ({} MB)", b.name, b.size / (1024 * 1024)));
+                (self.emit)("server-backup", json!({ "id": id, "state": "done", "name": b.name, "removed": removed }));
+                let mut v = b.to_json();
+                v["removed"] = json!(removed);
+                Ok(v)
+            }
+            Err(e) => {
+                self.log(id, &format!("[Nyx] Backup failed: {e}"));
+                (self.emit)("server-backup", json!({ "id": id, "state": "error", "message": e }));
+                Err(e)
+            }
+        }
+    }
+
+    /// Puts a backup back. The server must be stopped. The world as it is now is backed up first ("safety").
+    pub async fn backup_restore(self: &Arc<Self>, id: &str, name: &str) -> Result<(), String> {
+        self.load(id)?;
+        if self.state_of(id) != "stopped" {
+            return Err("Stop the server before putting a backup back".into());
+        }
+        if !serverbackup::valid_name(name) || !self.backups_dir(id).join(name).is_file() {
+            return Err("Unknown backup".into());
+        }
+        self.claim(id)?;
+        let (data, backups, level) = (self.dir(id).join("data"), self.backups_dir(id), self.level_name(id));
+        let result: Result<(), String> = async {
+            if !serverbackup::world_dirs(&data, &level).is_empty() {
+                self.backup_inner(id, "safety").await?;
+            }
+            let name = name.to_string();
+            tokio::task::spawn_blocking(move || serverbackup::restore(&data, &backups, &name))
+                .await
+                .map_err(|e| e.to_string())??;
+            Ok(())
+        }
+        .await;
+        self.release(id);
+        match &result {
+            Ok(()) => {
+                self.log(id, &format!("[Nyx] Backup {name} was put back."));
+                (self.emit)("server-backup", json!({ "id": id, "state": "restored", "name": name }));
+            }
+            Err(e) => (self.emit)("server-backup", json!({ "id": id, "state": "error", "message": e })),
+        }
+        result
+    }
+
+    /// Stops the server, backs up the world if that is switched on and starts it again.
+    /// `warn` tells the players one minute before (for the scheduled restart).
+    pub fn restart(self: &Arc<Self>, id: &str, warn: bool) -> Result<(), String> {
+        let meta = self.load(id)?;
+        if self.state_of(id) != "running" {
+            return Err("The server is not running".into());
+        }
+        self.claim(id)?;
+        let (this, id) = (self.clone(), id.to_string());
+        tokio::spawn(async move {
+            let result = this.restart_inner(&id, meta.backup.on_restart, warn).await;
+            this.release(&id);
+            if let Err(e) = result {
+                this.log(&id, &format!("[Nyx] Restart failed: {e}"));
+                this.emit_status(&id, json!({ "message": e, "error": true }));
+            }
+        });
+        Ok(())
+    }
+
+    async fn restart_inner(self: &Arc<Self>, id: &str, backup: bool, warn: bool) -> Result<(), String> {
+        if warn {
+            for (text, wait) in [("Server restart in 1 minute", 30u64), ("Server restart in 30 seconds", 20), ("Server restart in 10 seconds", 10)] {
+                let _ = self.send(id, &format!("say {text}"));
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                if self.state_of(id) != "running" {
+                    return Err("The server stopped before the restart".into());
+                }
+            }
+        }
+        self.log(id, "[Nyx] Restarting the server…");
+        self.stop(id)?;
+        // stop() kills the process after 60 seconds, so this ends in time
+        let mut waited = 0;
+        while self.state_of(id) != "stopped" && waited < 1500 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            waited += 1;
+        }
+        if self.state_of(id) != "stopped" {
+            return Err("The server did not stop".into());
+        }
+        if backup {
+            if let Err(e) = self.backup_inner(id, "restart").await {
+                self.log(id, &format!("[Nyx] The backup failed, the server starts anyway: {e}"));
+            }
+        }
+        // the port needs a moment to be free again
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        self.start(id)
+    }
+
+    /// Called every 30 seconds: scheduled restarts and backups of running servers.
+    pub async fn tick(self: &Arc<Self>) {
+        let ids: Vec<String> = std::fs::read_dir(self.servers_dir())
+            .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| valid_id(n)).collect())
+            .unwrap_or_default();
+        let t = now();
+        let local = t as i64 + i64::from(self.tz_minutes.load(Ordering::Relaxed)) * 60;
+        let (day, minute) = (local.div_euclid(86_400), (local.rem_euclid(86_400) / 60) as u32);
+        for id in ids {
+            if self.state_of(&id) != "running" || self.st().busy.contains(&id) {
+                continue;
+            }
+            let Ok(meta) = self.load(&id) else { continue };
+            let c = &meta.backup;
+            if parse_hhmm(&c.restart_at) == Some(minute) && self.st().restart_day.get(&id) != Some(&day) {
+                self.st().restart_day.insert(id.clone(), day);
+                self.log(&id, "[Nyx] Scheduled restart");
+                let _ = self.restart(&id, c.restart_warn);
+                continue;
+            }
+            if c.interval_hours > 0 {
+                let last = serverbackup::list(&self.backups_dir(&id)).first().map(|b| b.time).unwrap_or(0);
+                let tried = self.st().last_try.get(&id).copied().unwrap_or(0);
+                if t.saturating_sub(last.max(tried)) >= u64::from(c.interval_hours) * 3600 {
+                    self.st().last_try.insert(id.clone(), t);
+                    let this = self.clone();
+                    tokio::spawn(async move {
+                        let _ = this.backup_now(&id, "auto").await;
+                    });
+                }
+            }
         }
     }
 
