@@ -235,6 +235,11 @@
         <div class="m-banner" id="mPackBanner"></div>
         <div class="m-toolbar">
           <input id="mSearch" placeholder="Search content…">
+          <span class="m-profiles" id="mProfiles" style="display:none">
+            <select id="mProfile" title="Mod profile: a saved set of mods that are on. Switching turns the others off."></select>
+            <button class="m-btn" id="mProfileSave" title="Save the mods that are on into this profile">Update profile</button>
+            <button class="m-btn" id="mProfileDel" title="Delete this profile (the mods stay)">Delete profile</button>
+          </span>
           <button class="m-btn accent" id="mUpdateAll" style="display:none">Update all</button>
           <button class="primary" id="mAdd">Add content</button>
         </div>
@@ -258,6 +263,7 @@
           <div class="m-row m-head" id="mHead"></div>
           <div id="mRows"></div>
         </div>
+        <div class="m-web" id="mWeb"></div>
       </div>
 
       <div class="m-pane" id="m-worlds">
@@ -362,6 +368,13 @@
             </div>
           </div>
           <div class="panel">
+            <h3>Instance sync</h3>
+            <label class="check"><input type="checkbox" id="oNeverSync"><span>Never sync this instance</span></label>
+            <div class="note">An instance that is switched off is not changed by the sync in Settings and does not hand its settings to others.</div>
+            <div class="o-icon-btns"><button id="oUndoSync">Undo last sync</button></div>
+            <div class="note" id="oUndoInfo"></div>
+          </div>
+          <div class="panel">
             <h3>Delete instance</h3>
             <div class="note">Worlds, mods and settings of this instance are deleted for good.</div>
             <div><button class="primary danger" id="oDelete">Delete instance</button></div>
@@ -456,6 +469,14 @@
 
 <dialog id="capeEditor" class="cape-editor"><div class="dbody" id="ceBody"></div></dialog>
 
+<dialog id="choiceDialog">
+  <div class="dbody">
+    <h3 id="choiceTitle"></h3>
+    <div class="note" id="choiceText"></div>
+    <div class="row" id="choiceButtons"></div>
+  </div>
+</dialog>
+
 <dialog id="promptDialog">
   <form method="dialog">
     <h3 id="promptTitle"></h3>
@@ -509,14 +530,48 @@
   </div>
 </dialog>
 
+<dialog id="pcDialog" class="wide">
+  <div class="dbody">
+    <h3 id="pcTitle"></h3>
+    <div class="note" id="pcSub"></div>
+    <div class="warn" id="pcWarn"></div>
+    <div id="pcList"></div>
+    <div class="note">Worlds and the mods you added yourself stay. Files of the old pack version are replaced or removed.</div>
+    <div class="row"><button id="pcCancel">Cancel</button><button class="primary" id="pcGo">Update</button></div>
+  </div>
+</dialog>
+
+<dialog id="phDialog">
+  <div class="dbody">
+    <h3 id="phTitle"></h3>
+    <div class="note" id="phText"></div>
+    <div class="row">
+      <button id="phChanges">Show changes</button>
+      <button id="phSkip">Skip this version</button>
+      <button id="phPlay">Play anyway</button>
+      <button class="primary" id="phUpdate">Update first</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="syncDialog" class="wide">
+  <div class="dbody">
+    <h3 id="syncTitle"></h3>
+    <div id="syncList"></div>
+    <div class="note">Replaced files are kept. You can undo this in the options of the instance (Instance sync).</div>
+    <div class="row"><button id="syncSkip">Not now</button><button class="primary" id="syncGo">Copy</button></div>
+  </div>
+</dialog>
+
 <dialog id="instImportDialog" class="wide">
   <div class="dbody">
     <h3>Import from another instance</h3>
     <div class="note" id="iiTarget"></div>
     <label>Copy from <select id="iiFrom"></select></label>
     <div id="iiList"></div>
+    <label class="check" id="iiMergeRow"><input type="checkbox" id="iiMerge"><span>Add the servers that are missing instead of replacing the list</span></label>
     <div class="warn" id="iiWarn"></div>
-    <div class="note">Files with the same name in this instance are replaced, everything else stays. A replaced settings file is kept as a .bak file next to it. Close the game of both instances first.</div>
+    <div class="note">Files with the same name in this instance are replaced, everything else stays. Replaced files are kept, so you can undo the import in the options (Instance sync). Close the game of both instances first.</div>
     <div class="row"><button id="iiCancel">Cancel</button><button class="primary" id="iiGo">Import</button></div>
   </div>
 </dialog>

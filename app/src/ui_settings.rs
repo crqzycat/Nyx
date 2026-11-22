@@ -133,7 +133,9 @@ pub fn defaults() -> Value {
                 "checkOnStart": false,
                 "intervalHours": 0,
                 "autoUpdateMods": false,
-                "lastCheck": 0
+                "lastCheck": 0,
+                "packHint": true,
+                "packSkip": {}
             },
             "confirmDialogs": { "delete": true, "update": true }
         },
@@ -147,7 +149,18 @@ pub fn defaults() -> Value {
         },
         "inGame": { "menuTheme": true, "colors": { "bg": "#0d0b14", "accent": "#8b5cf6" } },
         "favorites": { "items": [], "onCreate": "ask" },
-        "instanceSync": { "source": "", "categories": ["options", "servers"], "onCreate": "ask", "beforeLaunch": false },
+        "instanceSync": {
+            "source": "",
+            "sources": {},
+            "categories": ["options", "servers"],
+            "targets": { "mode": "all", "ids": [], "group": "", "tag": "" },
+            "never": [],
+            "onCreate": "ask",
+            "beforeLaunch": false,
+            "afterExit": "off",
+            "reverse": false,
+            "serverList": "merge"
+        },
         "search": { "mode": "infinite" },
         "skins": { "sort": "added", "collapsed": { "your": false, "defaults": false, "capes": false, "customCapes": false } },
         "language": "en",
@@ -1515,10 +1528,6 @@ pub const IMPORT_CATEGORIES: &[(&str, &[&str])] = &[
     ("saves", &["saves"]),
 ];
 
-fn import_paths(key: &str) -> Option<&'static [&'static str]> {
-    IMPORT_CATEGORIES.iter().find(|(k, _)| *k == key).map(|(_, p)| *p)
-}
-
 /// Never copied: the lock file of a world and the theme pack, which Nyx makes for every instance itself.
 fn import_skipped(name: &str) -> bool {
     name == "session.lock" || name == MENU_PACK_NAME
@@ -1586,73 +1595,6 @@ pub fn import_preview(from: &Path) -> Vec<Value> {
             json!({ "key": key, "present": st.files > 0, "files": st.files, "bytes": st.bytes })
         })
         .collect()
-}
-
-/// Copies the chosen categories from one game folder into another.
-/// A single file that gets replaced (options.txt, servers.dat ...) is kept next to it as `<name>.bak`.
-pub fn import_from_instance(from: &Path, to: &Path, categories: &[String]) -> Result<CopyStats, String> {
-    if from == to {
-        return Err("Choose another instance".into());
-    }
-    for key in categories {
-        if import_paths(key).is_none() {
-            return Err(format!("Unknown category: {key}"));
-        }
-    }
-    let mut st = CopyStats::default();
-    for key in categories {
-        for rel in import_paths(key).unwrap_or(&[]) {
-            let src = from.join(rel);
-            if !src.exists() {
-                continue;
-            }
-            let dst = to.join(rel);
-            if src.is_file() && dst.is_file() {
-                let mut bak = dst.clone().into_os_string();
-                bak.push(".bak");
-                let _ = std::fs::copy(&dst, &bak);
-            }
-            copy_tree(&src, &dst, &mut st)?;
-        }
-    }
-    Ok(st)
-}
-
-/// Categories that can be synced automatically. Mods and worlds are only copied by hand:
-/// mods depend on the exact Minecraft version and loader, worlds are big and easy to overwrite.
-pub const SYNC_CATEGORIES: &[&str] = &["options", "servers", "resourcepacks", "shaders", "config"];
-
-/// What `instanceSync` in settings.json asks for: copy these categories from `source` into other instances.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SyncPlan {
-    pub source: String,
-    pub categories: Vec<String>,
-}
-
-/// `None` when syncing is off (no source instance or nothing chosen).
-/// `skip_config` leaves the mod settings out, so a modpack keeps the config it ships with.
-pub fn sync_plan(doc: &Value, skip_config: bool) -> Option<SyncPlan> {
-    let s = &doc["instanceSync"];
-    let source = s["source"].as_str()?.trim().to_string();
-    if source.is_empty() {
-        return None;
-    }
-    let chosen = s["categories"].as_array()?;
-    let categories: Vec<String> = SYNC_CATEGORIES
-        .iter()
-        .filter(|k| !(skip_config && **k == "config"))
-        .filter(|k| chosen.iter().any(|c| c.as_str() == Some(**k)))
-        .map(|k| k.to_string())
-        .collect();
-    if categories.is_empty() {
-        return None;
-    }
-    Some(SyncPlan { source, categories })
-}
-
-/// Whether every start of an instance first takes over the synced settings.
-pub fn sync_before_launch(doc: &Value) -> bool {
-    doc["instanceSync"]["beforeLaunch"].as_bool().unwrap_or(false)
 }
 
 #[cfg(test)]
@@ -2198,18 +2140,23 @@ mod tests {
         assert_eq!(get("mods")["present"], false);
 
         let all: Vec<String> = ["options", "config", "resourcepacks", "saves", "mods"].iter().map(|s| s.to_string()).collect();
-        let st = import_from_instance(&a, &b, &all).unwrap();
+        let opts = crate::syncx::Opts { merge_servers: false, skip: vec!["session.lock".into(), MENU_PACK_NAME.into()], keep: 5 };
+        let job = crate::syncx::Job { from: a.clone(), categories: all, label: "a".into() };
+        let st = crate::syncx::apply_jobs(&b, &[job], &opts).unwrap();
         assert_eq!(st.files, 4);
         assert_eq!(std::fs::read_to_string(b.join("options.txt")).unwrap(), "fov:90\n");
-        assert_eq!(std::fs::read_to_string(b.join("options.txt.bak")).unwrap(), "fov:70\n"); // the old file is kept
+        assert!(st.snapshot.is_some()); // the old files are kept for "undo"
         assert_eq!(std::fs::read_to_string(b.join("config/mod.toml")).unwrap(), "new");
         assert_eq!(std::fs::read_to_string(b.join("config/other.toml")).unwrap(), "stays");
         assert!(b.join("resourcepacks/Cool.zip").exists() && !b.join("resourcepacks/NyxMenu").exists());
         assert!(b.join("saves/World/level.dat").exists() && !b.join("saves/World/session.lock").exists());
         assert!(!b.join("servers.dat").exists() && !b.join("mods").exists()); // not chosen / not there
 
-        assert!(import_from_instance(&a, &a, &["options".to_string()]).is_err());
-        assert!(import_from_instance(&a, &b, &["../etc".to_string()]).is_err());
+        let again = |from: &std::path::Path, to: &std::path::Path, cat: &str| {
+            crate::syncx::apply_jobs(to, &[crate::syncx::Job { from: from.to_path_buf(), categories: vec![cat.to_string()], label: "x".into() }], &opts)
+        };
+        assert!(again(&a, &a, "options").is_err());
+        assert!(again(&a, &b, "../etc").is_err());
     }
 
     #[test]
@@ -2219,19 +2166,5 @@ mod tests {
         assert!(out.contains("fullscreen:true"));
         assert!(!out.contains("fullscreen:false"));
         assert!(out.contains("overrideWidth:1280"));
-    }
-
-    #[test]
-    fn sync_plan_needs_a_source_and_known_categories() {
-        let mut d = defaults();
-        assert_eq!(sync_plan(&d, false), None);
-        d["instanceSync"]["source"] = json!("main");
-        d["instanceSync"]["categories"] = json!(["options", "mods", "saves", "config"]);
-        let p = sync_plan(&d, false).unwrap();
-        assert_eq!(p.source, "main");
-        assert_eq!(p.categories, vec!["options", "config"]);
-        assert_eq!(sync_plan(&d, true).unwrap().categories, vec!["options"]);
-        d["instanceSync"]["categories"] = json!([]);
-        assert_eq!(sync_plan(&d, false), None);
     }
 }

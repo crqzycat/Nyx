@@ -1,5 +1,5 @@
 // Servers page: host Minecraft servers (Paper, Purpur, Folia, Fabric, Forge, NeoForge, Vanilla) on this PC.
-// The backend is servers.rs. Events: server-status, server-log, server-progress.
+// The backend is servers.rs. Events: server-status, server-log, server-progress, server-backup.
 
 const SRV = {
   list: [],
@@ -23,12 +23,16 @@ const SRV_STATE = {
   running: 'Running',
   stopping: 'Stopping…',
 };
+// The schedules of the servers (restart at 04:00) use the local time: the backend only knows UTC.
+const srvTimezone = () => invoke('server_timezone', { minutes: -new Date().getTimezoneOffset() }).catch(() => {});
+srvTimezone();
 const srvById = (id) => SRV.list.find((s) => s.id === id);
 const srvSoftwareLabel = (id) => (SRV.software.find((x) => x.id === id) || { label: id }).label;
 const srvKind = (id) => (SRV.software.find((x) => x.id === id) || {}).kind || '';
 const srvMb = (mb) => (mb % 1024 === 0 ? `${mb / 1024} GB` : `${mb} MB`);
 
 async function loadServers() {
+  srvTimezone(); // daylight saving time may have changed
   try {
     if (!SRV.software.length) SRV.software = await invoke('server_software');
     SRV.list = await invoke('server_list');
@@ -124,6 +128,15 @@ async function srvToggle(s) {
   } else if (s.state === 'running' || s.state === 'starting') {
     await srvAction(() => invoke('server_stop', { id: s.id }));
   }
+}
+
+async function srvRestart(s) {
+  const n = (s.players || []).length;
+  if (n && !(await confirmDialog('Restart the server?', t('{0} players are online. They are disconnected.', [n]), 'Restart'))) return;
+  await srvAction(async () => {
+    await invoke('server_restart', { id: s.id });
+    setStatus(t('Restarting {0}…', [s.name]));
+  });
 }
 
 // ---------- new server ----------
@@ -229,7 +242,7 @@ function renderServerPage(root, s) {
   ui.tabs = tabs;
   ui.body = body;
   const kind = srvKind(s.software);
-  const tabList = [['console', 'Console'], ...(kind ? [['content', kind === 'plugins' ? 'Plugins' : 'Mods']] : []), ['settings', 'Settings'], ['files', 'Files']];
+  const tabList = [['console', 'Console'], ...(kind ? [['content', kind === 'plugins' ? 'Plugins' : 'Mods']] : []), ['backups', 'Backups'], ['settings', 'Settings'], ['files', 'Files']];
   for (const [k, label] of tabList) {
     const b = el('button', { className: 'm-chip' + (SRV.tab === k ? ' active' : ''), textContent: label, onclick: () => { SRV.tab = k; renderServerBody(); } });
     b.dataset.k = k;
@@ -268,6 +281,7 @@ function refreshServerPage() {
   const btns = [];
   if (s.state === 'stopped') btns.push(el('button', { className: 'play', textContent: 'Start', onclick: () => srvToggle(s) }));
   else if (s.state === 'running' || s.state === 'starting') btns.push(el('button', { className: 'danger', textContent: 'Stop', onclick: () => srvToggle(s) }));
+  if (s.state === 'running') btns.push(el('button', { textContent: 'Restart', title: 'Stops the server, backs up the world if that is switched on (Backups tab) and starts it again', onclick: () => srvRestart(s) }));
   else if (s.state === 'stopping') btns.push(el('button', { className: 'danger', textContent: 'Force stop', onclick: () => srvAction(() => invoke('server_kill', { id: s.id })) }));
   else btns.push(el('button', { textContent: 'Please wait…', disabled: true }));
   if (s.state === 'starting' || s.state === 'running') btns.push(el('button', { textContent: 'Force stop', onclick: () => srvAction(() => invoke('server_kill', { id: s.id })) }));
@@ -285,15 +299,18 @@ function refreshServerPage() {
     ui.eula.append(el('div', { className: 'm-banner', style: 'display:flex' }, el('div', { style: 'flex:1', textContent: 'To run a Minecraft server you have to accept the Minecraft EULA of Mojang.' }), link, accept));
   }
   if (ui.send) { ui.send.disabled = !['running', 'starting'].includes(s.state); ui.cmd.disabled = ui.send.disabled; }
+  srvFillChips(s);
+  if (ui.refreshBackups) ui.refreshBackups(); // "Put back" only works while the server is stopped
 }
 
 function renderServerBody() {
   const ui = SRV.ui;
   ui.tabs.querySelectorAll('.m-chip').forEach((b) => b.classList.toggle('active', b.dataset.k === SRV.tab));
-  ui.send = ui.cmd = ui.log = null;
+  ui.send = ui.cmd = ui.log = ui.chips = ui.cmdBtns = ui.backupList = ui.backupStatus = ui.refreshBackups = null;
   const s = srvById(SRV.open);
   if (SRV.tab === 'console') renderServerConsole(ui.body, s);
   else if (SRV.tab === 'content') renderServerContent(ui.body, s);
+  else if (SRV.tab === 'backups') renderServerBackups(ui.body, s);
   else if (SRV.tab === 'settings') renderServerSettings(ui.body, s);
   else renderServerFiles(ui.body, s);
 }
@@ -319,6 +336,34 @@ function srvAppendLog(line) {
   if (atEnd) log.scrollTop = log.scrollHeight;
 }
 
+// Buttons under the console: they put the start of a command into the input field, you finish and send it.
+const SRV_CMDS = [
+  ['/op', 'op ', 'Make a player an operator'],
+  ['/deop', 'deop ', 'Take the operator rights away'],
+  ['/whitelist add', 'whitelist add ', 'Let a player join when the whitelist is on'],
+  ['/whitelist remove', 'whitelist remove ', 'Remove a player from the whitelist'],
+  ['/whitelist list', 'whitelist list', 'Show who is on the whitelist'],
+  ['/gamemode survival', 'gamemode survival ', 'Set the game mode of a player'],
+  ['/gamemode creative', 'gamemode creative ', 'Set the game mode of a player'],
+  ['/gamemode adventure', 'gamemode adventure ', 'Set the game mode of a player'],
+  ['/gamemode spectator', 'gamemode spectator ', 'Set the game mode of a player'],
+  ['/kick', 'kick ', 'Remove a player from the server'],
+  ['/ban', 'ban ', 'Ban a player'],
+  ['/say', 'say ', 'Send a message to all players'],
+];
+
+/// The players who are online: a click adds the name to the command. The buttons only work while the server runs.
+function srvFillChips(s) {
+  const ui = SRV.ui;
+  if (!ui.chips) return;
+  const on = ['running', 'starting'].includes(s.state);
+  (ui.cmdBtns || []).forEach((b) => { b.disabled = !on; });
+  ui.chips.replaceChildren(...(on ? (s.players || []) : []).map((name) => el('button', {
+    className: 'm-chip', textContent: name, title: 'Add the name to the command',
+    onclick: () => { ui.cmd.value = `${ui.cmd.value.trimEnd()} ${name} `.trimStart(); ui.cmd.focus(); },
+  })));
+}
+
 async function renderServerConsole(body, s) {
   const log = el('div', { className: 'srv-log' });
   const cmd = el('input', { placeholder: 'Command, for example: op YourName', spellcheck: false, autocomplete: 'off' });
@@ -338,7 +383,12 @@ async function renderServerConsole(body, s) {
     else if (e.key === 'ArrowDown' && SRV.history.length) { e.preventDefault(); SRV.historyAt = Math.min(SRV.history.length, SRV.historyAt + 1); cmd.value = SRV.history[SRV.historyAt] || ''; }
   };
   SRV.ui.log = log; SRV.ui.cmd = cmd; SRV.ui.send = send;
-  body.replaceChildren(log, el('div', { className: 'srv-cmdrow' }, cmd, send));
+  SRV.ui.cmdBtns = SRV_CMDS.map(([label, text, tip]) => el('button', {
+    className: 'm-chip', textContent: label, title: tip,
+    onclick: () => { cmd.value = text; cmd.focus(); cmd.setSelectionRange(text.length, text.length); },
+  }));
+  SRV.ui.chips = el('div', { className: 'srv-players' });
+  body.replaceChildren(log, el('div', { className: 'srv-cmdbtns' }, ...SRV.ui.cmdBtns), SRV.ui.chips, el('div', { className: 'srv-cmdrow' }, cmd, send));
   try {
     const lines = await invoke('server_console', { id: s.id });
     if (SRV.ui.log !== log) return;
@@ -663,6 +713,90 @@ async function renderServerSettings(body, s) {
   body.replaceChildren(wrap);
 }
 
+// ---------- backups ----------
+
+const SRV_BACKUP_LABELS = { manual: 'Manual', auto: 'Automatic', restart: 'Before a restart', safety: 'Before putting a backup back' };
+const SRV_BACKUP_INTERVALS = [[0, 'Off'], [1, 'Every hour'], [3, 'Every 3 hours'], [6, 'Every 6 hours'], [12, 'Every 12 hours'], [24, 'Every day']];
+
+async function renderServerBackups(body, s) {
+  const ui = SRV.ui;
+  const row = (label, input, note) => {
+    const l = el('label', { className: 'srv-field' }, el('span', { textContent: label }), input);
+    if (note) l.append(el('div', { className: 'note', textContent: note }));
+    return l;
+  };
+  const switchOf = (on) => el('label', { className: 'switch' }, el('input', { type: 'checkbox', checked: on }), el('span', { className: 'slider' }));
+
+  // --- the backups
+  const status = el('div', { className: 'note' });
+  const list = el('div', { className: 'srv-backups' });
+  ui.backupList = list;
+  ui.backupStatus = status;
+  const refresh = async () => {
+    let items = [];
+    try { items = await invoke('server_backups', { id: s.id }); } catch (e) { setStatus(String(e), true); }
+    if (ui.backupList !== list) return;
+    const stopped = srvById(s.id).state === 'stopped';
+    list.replaceChildren(...(items.length ? items.map((b) => {
+      const when = new Date(b.time * 1000).toLocaleString();
+      const restore = el('button', { textContent: 'Put back', disabled: !stopped, title: stopped ? '' : tr('Stop the server first'), onclick: async () => {
+        if (!(await confirmDialog('Put this backup back?', t('The world of \"{0}\" is replaced by the backup from {1}. The world as it is now is backed up first.', [s.name, when]), 'Put back'))) return;
+        await srvAction(async () => {
+          status.textContent = tr('Putting the backup back…');
+          try { await invoke('server_backup_restore', { id: s.id, name: b.name }); setStatus(t('The backup from {0} is back in {1}', [when, s.name])); } finally { status.textContent = ''; }
+          await refresh();
+        });
+      } });
+      const del = el('button', { className: 'danger', textContent: 'Delete', onclick: async () => {
+        if (!(await confirmDialog('Delete backup', t('Delete the backup from {0}?', [when]), 'Delete'))) return;
+        await srvAction(async () => { await invoke('server_backup_delete', { id: s.id, name: b.name }); await refresh(); });
+      } });
+      return el('div', { className: 'srv-file' },
+        el('div', {}, el('div', { textContent: when }), el('div', { className: 'note', textContent: `${tr(SRV_BACKUP_LABELS[b.label] || b.label)} · ${fmtSize(b.size)}` })),
+        el('div', { className: 'actions' }, restore, del));
+    }) : [el('div', { className: 'note', textContent: 'No backups yet.' })]));
+  };
+  ui.refreshBackups = refresh;
+  const now = el('button', { className: 'primary', textContent: 'Back up now' });
+  now.onclick = () => srvAction(async () => {
+    now.disabled = true;
+    try { const b = await invoke('server_backup_now', { id: s.id }); setStatus(t('Backup saved ({0})', [fmtSize(b.size)])); } finally { now.disabled = false; }
+    await refresh();
+  });
+  const folder = el('button', { textContent: 'Open folder', onclick: () => srvAction(() => invoke('server_open_folder', { id: s.id, sub: 'backups' })) });
+  const backups = el('div', { className: 'panel' }, el('h3', { textContent: 'Backups' }),
+    el('div', { className: 'note', textContent: 'A zip of the world (with Nether and End). A running server is saved and paused for a moment while the files are copied, so the backup is consistent and nobody notices.' }),
+    el('div', { className: 'actions' }, now, folder), status, list);
+  backups.style.maxWidth = 'none';
+
+  // --- automatic
+  const b = s.backup || { onRestart: true, intervalHours: 0, keep: 5, restartAt: '', restartWarn: true };
+  const onRestart = switchOf(b.onRestart);
+  const interval = el('select', {}, ...SRV_BACKUP_INTERVALS.map(([v, l]) => el('option', { value: String(v), textContent: tr(l) })));
+  interval.value = SRV_BACKUP_INTERVALS.some(([v]) => v === b.intervalHours) ? String(b.intervalHours) : '0';
+  const keep = el('input', { type: 'number', min: '1', max: '100', value: String(b.keep) });
+  const at = el('input', { type: 'time', value: b.restartAt });
+  const warn = switchOf(b.restartWarn);
+  const auto = el('div', { className: 'panel' }, el('h3', { textContent: 'Automatic' }),
+    row('Back up before every restart', onRestart, 'For the Restart button and the daily restart. The world is saved after the server has stopped, before it starts again.'),
+    row('Back up while the server runs', interval, 'Only while it runs. Nyx has to be open.'),
+    row('Keep the last backups', keep, 'Older automatic backups are deleted. Backups you made by hand stay until you delete them.'),
+    row('Restart every day at', at, 'Empty means no daily restart. It only happens while Nyx is open and the server runs.'),
+    row('Warn the players a minute before', warn));
+  auto.style.maxWidth = 'none';
+  const save = el('button', { className: 'primary', textContent: 'Save', onclick: () => srvAction(async () => {
+    const upd = await invoke('server_set_backup', { id: s.id, values: {
+      onRestart: onRestart.firstChild.checked, intervalHours: Number(interval.value), keep: Number(keep.value),
+      restartAt: at.value, restartWarn: warn.firstChild.checked,
+    } });
+    Object.assign(s, upd);
+    setStatus('Saved');
+  }) });
+
+  body.replaceChildren(el('div', { className: 'srv-settings' }, backups, auto, el('div', { className: 'actions' }, save)));
+  refresh();
+}
+
 // ---------- files ----------
 
 function renderServerFiles(body, s) {
@@ -672,7 +806,8 @@ function renderServerFiles(body, s) {
     ['Server folder', 'Everything: server files, server.properties, world, logs.', ''],
     ...(kind === 'plugins' ? [['Plugins folder', 'Drop plugin .jar files here and restart the server.', 'plugins']] : []),
     ...(kind === 'mods' ? [['Mods folder', 'Drop mod .jar files here and restart the server. Players need the same mods.', 'mods']] : []),
-    ['World folder', 'The world save. Copy it to make a backup.', 'world'],
+    ['World folder', 'The world save. The Backups tab makes zip backups of it.', 'world'],
+    ['Backups folder', 'The zip files of the world backups.', 'backups'],
     ['Logs folder', 'latest.log and older logs.', 'logs'],
   ];
   body.replaceChildren(el('div', { className: 'srv-files' }, ...items.map(([title, text, sub]) =>
@@ -720,6 +855,17 @@ listen('server-progress', (e) => {
     else if (SRV.creating && !srvById(id)) renderServers();
     else document.querySelectorAll('.srv-card .srv-progress').forEach((n) => n.update && n.update());
   }
+});
+
+// A backup started, ended or failed (also when Nyx made it on its own: schedule, restart)
+listen('server-backup', (e) => {
+  const { id, state, message } = e.payload;
+  const s = srvById(id);
+  if (state === 'error' && message) setStatus(t('Backup of {0} failed: {1}', [s ? s.name : id, message]), true);
+  if (SRV.open !== id || currentTab !== 'servers') return;
+  const ui = SRV.ui;
+  if (ui.backupStatus) ui.backupStatus.textContent = state === 'start' ? tr('Backing up…') : '';
+  if (state !== 'start' && ui.refreshBackups) ui.refreshBackups();
 });
 
 $('#srvNewSoft').onchange = srvLoadVersions;

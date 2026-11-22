@@ -338,7 +338,7 @@ $('#kAccentOn').onchange = saveAccentChoice;
 $('#kAccent').oninput = () => { $('#kAccentOn').checked = true; saveAccentChoice(); };
 wireRam();
 
-// ---------- import settings and files from another instance ----------
+// ---------- import settings and files from another instance or another launcher ----------
 const II_LABELS = {
   options: ['Game settings', 'Controls, video and sound options'],
   servers: ['Server list', 'The servers of the Multiplayer screen'],
@@ -349,9 +349,19 @@ const II_LABELS = {
   saves: ['Worlds', 'Copies all worlds'],
 };
 let iiInstances = [];
+let iiExternal = []; // instances of other launchers: { launcher, name, mc_version, loader, game_dir }
 let iiState = { same_version: true, same_loader: true };
+let iiToken = 0;
 
 const iiKeys = () => [...document.querySelectorAll('#iiList input:checked')].map((c) => c.dataset.key);
+
+// The chosen source: { inst } for an instance of Nyx, { ext } for one of another launcher.
+function iiSelected() {
+  const v = $('#iiFrom').value;
+  if (v.startsWith('x:')) { const ext = iiExternal[+v.slice(2)]; return ext ? { ext } : null; }
+  const inst = iiInstances.find((i) => i.id === v);
+  return inst ? { inst } : null;
+}
 
 function iiUpdate() {
   const keys = iiKeys();
@@ -359,22 +369,35 @@ function iiUpdate() {
   if (keys.includes('mods') && !(iiState.same_version && iiState.same_loader)) w.push(t('The mods may not work: the other instance uses another Minecraft version or loader.'));
   if ((keys.includes('config') || keys.includes('options')) && !iiState.same_version) w.push(t('The other instance uses another Minecraft version. The game may reset settings it does not understand.'));
   $('#iiWarn').textContent = w.join(' ');
+  $('#iiMergeRow').style.display = keys.includes('servers') ? '' : 'none';
   $('#iiGo').disabled = !keys.length;
 }
 
 async function iiPreview() {
   const list = $('#iiList');
-  list.replaceChildren(el('p', { className: 'note', textContent: 'Looking at the files…' }));
   $('#iiGo').disabled = true;
   $('#iiWarn').textContent = '';
+  const src = iiSelected();
+  if (!src) {
+    list.replaceChildren(el('p', { className: 'note', textContent: 'There is no other instance or launcher to import from.' }));
+    return;
+  }
+  list.replaceChildren(el('p', { className: 'note', textContent: 'Looking at the files…' }));
   let p;
-  try { p = await invoke('import_preview', { fromId: $('#iiFrom').value, toId: M.inst.id }); } catch (e) {
+  try {
+    p = src.ext
+      ? await invoke('import_preview_external', { launcher: src.ext.launcher, gameDir: src.ext.game_dir, extra: impExtra, toId: M.inst.id })
+      : await invoke('import_preview', { fromId: src.inst.id, toId: M.inst.id });
+  } catch (e) {
     list.replaceChildren(el('p', { className: 'note', textContent: String(e) }));
     return;
   }
   iiState = p;
   const same = p.same_version && p.same_loader;
-  const on = { options: true, servers: true, resourcepacks: true, shaders: true, config: same, mods: false, saves: false };
+  // from another launcher only the settings and the server list are ticked: the rest is up to you
+  const on = src.ext
+    ? { options: true, servers: true }
+    : { options: true, servers: true, resourcepacks: true, shaders: true, config: same, mods: false, saves: false };
   list.replaceChildren();
   for (const it of p.items) {
     const [name, desc] = II_LABELS[it.key] || [it.key, ''];
@@ -387,32 +410,160 @@ async function iiPreview() {
   iiUpdate();
 }
 
+// The select: the instances of Nyx first, then one group per other launcher (found in the background).
+function iiFillSources() {
+  const keep = $('#iiFrom').value;
+  const sel = $('#iiFrom');
+  sel.replaceChildren(...iiInstances.map((i) => el('option', { value: i.id, textContent: `${i.name} · ${i.mc_version} · ${LOADER_NAMES[i.loader] || i.loader}` })));
+  const launchers = [...new Set(iiExternal.map((e) => e.launcher))];
+  for (const name of launchers) {
+    const g = el('optgroup', { label: name });
+    iiExternal.forEach((e, k) => {
+      if (e.launcher === name) g.append(el('option', { value: `x:${k}`, textContent: `${e.name} · ${e.mc_version} · ${LOADER_NAMES[e.loader] || e.loader}` }));
+    });
+    sel.append(g);
+  }
+  if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
+}
+
+async function iiLoadLaunchers() {
+  const token = ++iiToken;
+  let found = [];
+  try { found = await invoke('detect_launchers', { extra: impExtra }); } catch (e) { return; }
+  if (token !== iiToken || !$('#instImportDialog').open) return;
+  iiExternal = found.flatMap((l) => l.instances.map((i) => ({ launcher: l.name, ...i })));
+  const hadNothing = !$('#iiFrom').options.length;
+  iiFillSources();
+  if (hadNothing && $('#iiFrom').options.length) iiPreview();
+}
+
 $('#oImportFrom').onclick = async () => {
   let all = [];
   try { all = await invoke('list_instances'); } catch (e) { setStatus(String(e), true); return; }
   iiInstances = all.filter((i) => i.id !== M.inst.id);
-  if (!iiInstances.length) { setStatus('There is no other instance to import from.', true); return; }
+  iiExternal = [];
   $('#iiTarget').textContent = t('Into: {0}', [M.inst.name]);
-  $('#iiFrom').replaceChildren(...iiInstances.map((i) => el('option', { value: i.id, textContent: `${i.name} · ${i.mc_version} · ${LOADER_NAMES[i.loader] || i.loader}` })));
+  $('#iiMerge').checked = S.data.instanceSync.serverList !== 'replace';
+  iiFillSources();
   $('#instImportDialog').showModal();
   iiPreview();
+  iiLoadLaunchers();
 };
 $('#iiFrom').onchange = iiPreview;
-$('#iiCancel').onclick = () => $('#instImportDialog').close();
+$('#iiCancel').onclick = () => { iiToken++; $('#instImportDialog').close(); };
 $('#iiGo').onclick = async () => {
   const keys = iiKeys();
-  const src = iiInstances.find((i) => i.id === $('#iiFrom').value);
+  const src = iiSelected();
   if (!keys.length || !src) return;
   if ((keys.includes('mods') || keys.includes('saves'))
-    && !(await confirmDialog('Replace existing files?', t('Mods and worlds with the same name in "{0}" are replaced for good.', [M.inst.name]), 'Import'))) return;
+    && !(await confirmDialog('Replace existing files?', t('Mods and worlds with the same name in \"{0}\" are replaced for good.', [M.inst.name]), 'Import'))) return;
+  iiToken++;
   $('#instImportDialog').close();
-  setStatus(t('Copying from {0}… this can take a while', [src.name]));
+  const from = src.ext ? `${src.ext.launcher}: ${src.ext.name}` : src.inst.name;
+  const mergeServers = $('#iiMerge').checked;
+  setStatus(t('Copying from {0}… this can take a while', [from]));
   try {
-    const r = await invoke('import_from_instance', { fromId: src.id, toId: M.inst.id, categories: keys });
-    setStatus(t('Imported {0} files ({1}) from {2}', [r.files, fmtSize(r.bytes), src.name]));
+    const r = src.ext
+      ? await invoke('import_from_external', { launcher: src.ext.launcher, gameDir: src.ext.game_dir, extra: impExtra, toId: M.inst.id, categories: keys, mergeServers })
+      : await invoke('import_from_instance', { fromId: src.inst.id, toId: M.inst.id, categories: keys, mergeServers });
+    const msg = t('Imported {0} files ({1}) from {2}', [r.files, fmtSize(r.bytes), from]);
+    if (r.snapshot) toast(msg, false, 10000, { label: t('Undo'), run: () => undoSync([M.inst.id]) });
+    else setStatus(msg);
     if (keys.includes('mods')) loadInstalled();
+    updateSyncOptions();
   } catch (e) { setStatus(String(e), true); }
 };
+
+// ---------- instance sync: preview, undo, never sync ----------
+// The preview shows what a sync would do before it writes anything. It comes up when a game ends
+// (Settings > Instance sync > When a game ends > Ask me).
+async function showSyncPreview(id, reverse) {
+  let p;
+  try { p = await invoke('sync_preview', { id, reverse }); } catch (e) { setStatus(String(e), true); return; }
+  if (!p.pending) return;
+  $('#syncTitle').textContent = reverse
+    ? t('Hand the settings of {0} back to the source?', [instName(id)])
+    : t('Take over the synced settings into {0}?', [instName(id)]);
+  const list = $('#syncList');
+  list.replaceChildren();
+  for (const target of p.targets) {
+    if (!target.pending) continue;
+    list.append(el('h4', { className: 'imp-h', textContent: `${target.from} → ${target.to}` }));
+    for (const c of target.categories) {
+      if (!c.new && !c.changed) continue;
+      const parts = [];
+      if (c.new) parts.push(t('{0} new', [c.new]));
+      if (c.changed) parts.push(t('{0} changed', [c.changed]));
+      parts.push(fmtSize(c.bytes));
+      list.append(el('div', { className: 'sync-row' },
+        el('div', {}, el('strong', { textContent: syncCatName(c.key) }), ' ', el('span', { className: 'note', textContent: parts.join(' · ') })),
+        ...(c.examples.length ? [el('div', { className: 'note', textContent: c.examples.join(', ') + (c.new + c.changed > c.examples.length ? ' …' : '') })] : [])));
+    }
+  }
+  const d = $('#syncDialog');
+  $('#syncSkip').onclick = () => d.close();
+  $('#syncGo').onclick = async () => { d.close(); await runSyncUi(id, reverse); };
+  d.showModal();
+}
+
+async function runSyncUi(id, reverse) {
+  try {
+    const r = await invoke('sync_instance', { id, reverse });
+    if (!r) return;
+    showSyncResult(r);
+  } catch (e) { setStatus(String(e), true); }
+}
+
+function showSyncResult(r) {
+  const msg = r.reverse ? t('Handed {0} files back to {1}', [r.files, r.to]) : t('Copied {0} files from {1} into {2}', [r.files, r.from, r.to]);
+  toast(msg, false, 10000, r.snapshot ? { label: t('Undo'), run: () => undoSync(r.to_ids) } : null);
+}
+
+async function undoSync(ids) {
+  let restored = 0, removed = 0;
+  for (const id of ids) {
+    try {
+      const u = await invoke('sync_undo', { id });
+      if (u) { restored += u.restored; removed += u.removed; }
+    } catch (e) { setStatus(String(e), true); return; }
+  }
+  toast(t('Undone: {0} files restored, {1} removed again', [restored, removed]));
+  if (M.inst && ids.includes(M.inst.id)) { updateSyncOptions(); if (typeof loadInstalled === 'function') loadInstalled(); }
+}
+
+// Options tab of an instance: the "never sync" switch and the undo button
+async function updateSyncOptions() {
+  const i = M.inst;
+  if (!i) return;
+  const cb = $('#oNeverSync');
+  cb.checked = ((S.data.instanceSync && S.data.instanceSync.never) || []).includes(i.id);
+  cb.onchange = () => {
+    const cur = (S.data.instanceSync.never || []).filter((x) => x !== i.id);
+    if (cb.checked) cur.push(i.id);
+    setCfg('instanceSync.never', cur);
+  };
+  let snaps = [];
+  try { snaps = await invoke('sync_snapshots', { id: i.id }); } catch (e) { /* nothing to undo */ }
+  if (!M.inst || M.inst.id !== i.id) return;
+  const last = snaps[0];
+  $('#oUndoSync').disabled = !last || !!games[i.id];
+  $('#oUndoInfo').textContent = last
+    ? t('Last change: {0}. {1} files replaced, {2} added. From: {3}', [new Date(last.time).toLocaleString(), last.replaced, last.created, last.label || '?'])
+    : tr('Nothing to undo.');
+}
+
+$('#oUndoSync').onclick = async () => {
+  if (!M.inst) return;
+  if (!(await confirmDialog('Undo the last sync?', t('The files that the last sync or import replaced in \"{0}\" come back, files it added are removed.', [M.inst.name]), 'Undo'))) return;
+  undoSync([M.inst.id]);
+};
+
+// The game ended and Settings > Instance sync asks for a preview, or has already synced on its own
+listen('sync', (e) => {
+  const p = e.payload;
+  if (p.state === 'offer') showSyncPreview(p.id, p.reverse);
+  else if (p.state === 'done' && p.result) showSyncResult(p.result);
+});
 
 // ---------- Bedrock instances (Windows) ----------
 // Own section below the Java instances: the Java pages and commands know nothing about them.

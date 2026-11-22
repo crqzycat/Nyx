@@ -1,8 +1,13 @@
 // Sidebar, library, context menu, home layout and instance page tabs.
 
 // ---------- small shared helpers ----------
-function toast(text, isError = false, ms = 3500) {
+function toast(text, isError = false, ms = 3500, action = null) {
   const n = el('div', { className: 'toast' + (isError ? ' err' : ''), textContent: text });
+  if (action) {
+    // e.g. "Undo": the toast stays longer so there is time to click it
+    n.append(' ', el('button', { className: 'toast-act', textContent: action.label, onclick: () => { n.remove(); action.run(); } }));
+    ms = Math.max(ms, 10000);
+  }
   $('#toasts').append(n);
   setTimeout(() => n.remove(), ms);
 }
@@ -19,6 +24,21 @@ function promptDialog(title, value = '') {
     d.showModal();
     input.focus();
     input.select();
+  });
+}
+
+// A question with several answers. `options` = [[value, label, className?], ...]; resolves to the value, or null if cancelled.
+function choiceDialog(title, text, options) {
+  return new Promise((resolve) => {
+    const d = $('#choiceDialog');
+    $('#choiceTitle').textContent = tr(title);
+    $('#choiceText').textContent = tr(text);
+    d.returnValue = '';
+    $('#choiceButtons').replaceChildren(
+      el('button', { textContent: 'Cancel', onclick: () => d.close('') }),
+      ...options.map(([value, label, cls]) => el('button', { className: cls || '', textContent: label, onclick: () => d.close(value) })));
+    d.onclose = () => resolve(d.returnValue || null);
+    d.showModal();
   });
 }
 
