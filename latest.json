@@ -1,15 +1,15 @@
 {
-  "version": "1.0.5",
-  "notes": "Neu: Modpack-Server, Forge/NeoForge-Server, Crash-Hilfe, Launcher-Updates in Generell",
-  "pub_date": "2026-11-17T10:29:22Z",
+  "version": "1.0.6",
+  "notes": "Sync, mod update notices, server backups, mod profiles",
+  "pub_date": "2026-11-22T00:28:27Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYytZQmV5RlNVR2NrdmkwUVNnU2RUT2trTjhOeUk1UGpQOG45U3VUbWtnZlJRSmVublRvSjN3MGxSSXlLR0h2OWFNcFc5dnRZVmFrRS9EN0k0eUZTNmcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0OTA5OTgyCWZpbGU6Tnl4XzEuMC41X3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjAuNQp6bm90L0RGTENpeFZqVDFiS0NTZ0xxWVdodXhaZERkeHNXRlRaZVRncVAvNVBCam1JY28zeUJoQ1RJMGxqOC9MYjhaZG1CbFBTZkZoR2dQSnV2MkVEQT09Cg==",
-      "url": "https://nyx-launcher.at/download/Nyx_1.0.5_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYy85blZSSHJqZnFSUnlPNUw0cUVueUtRN0trOUNHVmE3azV1ejFlOTBrK09nSUk2RVdlUU1YcTBhRUJIU2RrWlNZbHEwd3B1WGlJUGdpait2NDB0d2dJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MzA3MTEyCWZpbGU6Tnl4XzEuMC42X3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjAuNgp6SGxxN09wcGl6RkVkMVA3OURJaGhBL2kyR2phcGFwcW1tNW5hVWN1V0xSYlg0T2dUaDNsNXdQc1Zlcnk2cHN4dWN4U2JVQjZacEQzMW9wZjFTWGNDQT09Cg==",
+      "url": "https://nyx-launcher.at/download/Nyx_1.0.6_x64-setup.exe"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEY3lVUWhhamFwRmwrUHZDOHQrMEtzU2t1bk8wOTRuY2ZNbDh0M2diWCtTQXYyT0pQQ3dSUEFnL241Lzd6bnVzZk9RZ2dzVEFVNGIrY01vNzZtQnUyTkFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0OTA5ODEwCWZpbGU6Tnl4XzEuMC41X2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4wLjUKV1pGYUJBa2wxQlFQczlvQUdXYlIzTzNyS2pPYVRwSVVTYko0MGhPRmYxcXlpTjZXbkJMcHhOdjBReHNrQ1V6WUc5WHE1endqdXd2SHQ2NWJoYWRSREE9PQo=",
-      "url": "https://nyx-launcher.at/download/Nyx_1.0.5_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzhYNWN6ZVdrZithbFlUd0pieVJzMFdoaDFGTVI4WE9lREJVRVpiblFRU2ZBcWFaNGxFZ3ZMbkd6ZTRGZHpzdWtIOUJINnMzM2NYSldhSkdwdGdwZ3c4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1MzA2OTU3CWZpbGU6Tnl4XzEuMC42X2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4wLjYKeXM0MHFOalFZRVl4YjUwb1ViSk9iM1FHK1pJZzJoenlTVU1jNmJrNFVxUDJtc3R2Y0k1Mit0OXIwVDhKdHB5SVFRV1RBLzA2RTZJRTBnVWt0L2REQkE9PQo=",
+      "url": "https://nyx-launcher.at/download/Nyx_1.0.6_amd64.AppImage"
     }
   }
 }
