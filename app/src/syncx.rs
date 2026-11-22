@@ -596,6 +596,23 @@ fn safe_rel(rel: &str) -> bool {
     !rel.is_empty() && Path::new(rel).components().all(|c| matches!(c, Component::Normal(_)))
 }
 
+/// Last snapshot id handed out. Ids only grow, so the newest snapshot always has the largest id,
+/// even when several syncs run in the same millisecond or the clock steps back.
+static LAST_SNAP_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn next_snap_id() -> u128 {
+    use std::sync::atomic::Ordering;
+    let now = now_ms() as u64;
+    let mut prev = LAST_SNAP_ID.load(Ordering::SeqCst);
+    loop {
+        let next = now.max(prev + 1);
+        match LAST_SNAP_ID.compare_exchange(prev, next, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return next as u128,
+            Err(p) => prev = p,
+        }
+    }
+}
+
 /// Keeps the old version of every file right before it is replaced, so the sync can be undone.
 struct Session {
     dir: Option<PathBuf>,
@@ -615,9 +632,9 @@ impl Session {
             return Ok(d.clone());
         }
         let root = self.to.join(SNAP_DIR);
-        let mut id = now_ms();
+        let mut id = next_snap_id();
         while root.join(id.to_string()).exists() {
-            id += 1;
+            id = next_snap_id();
         }
         let d = root.join(id.to_string());
         std::fs::create_dir_all(d.join("files")).map_err(|e| format!("{}: {e}", d.display()))?;
