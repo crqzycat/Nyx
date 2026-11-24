@@ -80,6 +80,7 @@ function renderServerList(root) {
   const head = el('div', { className: 'tab-head' },
     el('h2', { textContent: 'Servers' }),
     el('div', { className: 'actions' },
+      el('button', { className: 'm-btn', textContent: '+ From instance', onclick: openInstServer }),
       el('button', { className: 'm-btn', textContent: '+ Modpack server', onclick: openPackServer }),
       el('button', { className: 'primary', textContent: '+ New server', onclick: openNewServer })));
   const note = el('div', { className: 'note', textContent: 'Servers run on this PC. Nyx stops them (and saves the world) when you close the launcher.' });
@@ -98,6 +99,7 @@ function renderServerList(root) {
       el('div', { className: 'srv-empty-title', textContent: 'No servers yet' }),
       el('div', { className: 'note', textContent: 'Create a Paper, Purpur, Fabric, Forge, NeoForge or Vanilla server and play with your friends. Nyx downloads everything, including Java.' }),
       el('div', { className: 'actions', style: 'justify-content:center;margin-top:10px' },
+        el('button', { className: 'm-btn', textContent: '+ From instance', onclick: openInstServer }),
         el('button', { className: 'm-btn', textContent: '+ Modpack server', onclick: openPackServer }),
         el('button', { className: 'primary', textContent: '+ New server', onclick: openNewServer }))));
   }
@@ -184,6 +186,73 @@ function showSrvCtx(x, y, s) {
   const r = menu.getBoundingClientRect();
   menu.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px';
   menu.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';
+}
+
+// ---------- server from an existing instance ----------
+const SINST = { list: [], busy: false };
+
+async function openInstServer() {
+  $('#srvInstErr').textContent = '';
+  let list = [];
+  try { list = await invoke('list_instances'); } catch (e) { setStatus(String(e), true); return; }
+  // Quilt does not work on servers
+  SINST.list = list.filter((i) => i.loader !== 'quilt');
+  if (!SINST.list.length) { setStatus('You have no instance that can become a server yet', true); return; }
+  $('#srvInstSel').replaceChildren(...SINST.list.map((i) => el('option', { value: i.id, textContent: `${i.name} (${i.mc_version}, ${loaderLabel(i)})` })));
+  const mem = $('#srvInstMem');
+  const total = await invoke('system_memory_mb').catch(() => 8192);
+  mem.max = String(Math.max(1024, Math.min(32768, Math.floor((total - 2048) / 256) * 256)));
+  mem.value = String(Math.min(4096, Number(mem.max)));
+  $('#srvInstMemV').textContent = srvMb(Number(mem.value));
+  $('#srvInstDialog').showModal();
+  srvInstPicked();
+}
+
+/// The instance in the list changed: take its name and offer its worlds.
+async function srvInstPicked() {
+  const id = $('#srvInstSel').value;
+  const inst = SINST.list.find((i) => i.id === id);
+  if (!inst) return;
+  $('#srvInstName').value = inst.name.slice(0, 40);
+  $('#srvInstErr').textContent = games[id] ? tr('Stop the instance first, its files are in use') : '';
+  const sel = $('#srvInstWorld');
+  sel.replaceChildren(el('option', { value: '', textContent: tr('No world (start with a new one)') }));
+  let worlds = [];
+  try { worlds = await invoke('list_worlds', { id }); } catch (e) { void e; }
+  if ($('#srvInstSel').value !== id) return; // another instance was picked in the meantime
+  for (const w of worlds) sel.append(el('option', { value: w, textContent: w }));
+}
+
+async function createInstServer() {
+  if (SINST.busy || SRV.creating) return;
+  const instanceId = $('#srvInstSel').value;
+  const name = $('#srvInstName').value.trim();
+  if (!instanceId) return;
+  if (!name) { $('#srvInstErr').textContent = tr('Enter a name for the server'); return; }
+  if (games[instanceId]) { $('#srvInstErr').textContent = tr('Stop the instance first, its files are in use'); return; }
+  SINST.busy = true;
+  const world = $('#srvInstWorld').value || null;
+  const memoryMb = Number($('#srvInstMem').value);
+  $('#srvInstDialog').close();
+  SRV.creating = { name };
+  SRV.open = null;
+  showTab('servers');
+  renderServers();
+  try {
+    const s = await invoke('server_create_from_instance', { instanceId, name, memoryMb, world });
+    SRV.creating = null;
+    SRV.progress = {};
+    SRV.list = await invoke('server_list');
+    const left = (s.skippedMods || []).length;
+    setStatus(left ? t('Created "{0}". {1} mods that only work on the client were left out.', [s.name, left]) : t('Created \"{0}\"', [s.name]));
+    openServer(s.id);
+  } catch (e) {
+    SRV.creating = null;
+    SRV.progress = {};
+    setStatus(String(e), true);
+    renderServers();
+  }
+  SINST.busy = false;
 }
 
 // ---------- new server ----------
@@ -908,4 +977,9 @@ listen('server-backup', (e) => {
 $('#srvNewSoft').onchange = srvLoadVersions;
 $('#srvNewMem').oninput = () => { $('#srvNewMemV').textContent = srvMb(Number($('#srvNewMem').value)); };
 $('#srvNewCancel').onclick = () => $('#srvNewDialog').close();
+$('#srvInstSel').onchange = srvInstPicked;
+$('#srvInstMem').oninput = () => { $('#srvInstMemV').textContent = srvMb(Number($('#srvInstMem').value)); };
+$('#srvInstCancel').onclick = () => $('#srvInstDialog').close();
+$('#srvInstForm').onsubmit = (e) => { e.preventDefault(); createInstServer(); };
+$('#srvPackUseInst').onclick = () => { $('#srvPackDialog').close(); openInstServer(); };
 $('#srvNewForm').onsubmit = (e) => { e.preventDefault(); createServer(); };

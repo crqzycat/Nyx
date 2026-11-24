@@ -1128,4 +1128,12 @@ I18N.de = {
  "Shaders on Modrinth": "Shader auf Modrinth",
  "Searching Modrinth…": "Suche auf Modrinth…",
  "More results…": "Mehr Ergebnisse…",
+ "+ From instance": "+ Aus Instanz",
+ "Server from an instance": "Server aus einer Instanz",
+ "Use one of your instances instead": "Stattdessen eine deiner Instanzen verwenden",
+ "No world (start with a new one)": "Keine Welt (neu anfangen)",
+ "The world is copied, the instance keeps its own. Nyx also copies the mods that a server can run and the config files. Mods that only work on the client are left out. Accept the Minecraft EULA afterwards, then start the server.": "Die Welt wird kopiert, die Instanz behält ihre eigene. Nyx kopiert außerdem die Mods, die ein Server ausführen kann, und die Config-Dateien. Mods, die nur auf dem Client funktionieren, werden weggelassen. Akzeptiere danach die Minecraft-EULA und starte den Server.",
+ "Stop the instance first, its files are in use": "Stoppe zuerst die Instanz, ihre Dateien werden gerade benutzt",
+ "You have no instance that can become a server yet": "Du hast noch keine Instanz, die ein Server werden kann",
+ "Created \"{0}\". {1} mods that only work on the client were left out.": "„{0}“ erstellt. {1} Mods, die nur auf dem Client funktionieren, wurden weggelassen.",
 };
