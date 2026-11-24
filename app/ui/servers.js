@@ -106,7 +106,7 @@ function renderServerList(root) {
 
 function srvCard(s) {
   const sub = `${srvSoftwareLabel(s.software)} ${s.mcVersion} · ${t('Port')} ${s.port}`;
-  const card = el('div', { className: 'srv-card', onclick: () => openServer(s.id) },
+  const card = el('div', { className: 'srv-card', onclick: () => openServer(s.id), oncontextmenu: (e) => { e.preventDefault(); showSrvCtx(e.clientX, e.clientY, s); } },
     el('div', { className: 'srv-top' }, el('div', { className: 'srv-name', textContent: s.name }), srvBadge(s.state)),
     el('div', { className: 'note', textContent: sub }));
   if (s.state === 'running') card.append(el('div', { className: 'note', textContent: s.players.length ? t('{0} players online', [s.players.length]) : 'No players online' }));
@@ -137,6 +137,53 @@ async function srvRestart(s) {
     await invoke('server_restart', { id: s.id });
     setStatus(t('Restarting {0}…', [s.name]));
   });
+}
+
+async function srvDelete(s) {
+  if (s.state !== 'stopped') { setStatus('Stop the server first', true); return; }
+  if (!(await confirmDialog('Delete server', t('Delete \"{0}\" with its world and all files? This cannot be undone.', [s.name]), 'Delete'))) return;
+  await srvAction(async () => {
+    await invoke('server_delete', { id: s.id });
+    SRV.list = SRV.list.filter((x) => x.id !== s.id);
+    SRV.open = null;
+    setStatus(t('Deleted \"{0}\"', [s.name]));
+    renderServers();
+  });
+}
+
+// Right click on a server card (same menu element as the instances).
+function showSrvCtx(x, y, s) {
+  const item = (label, fn, cls = '', disabled = false) => el('button', { className: cls, textContent: label, disabled, onclick: () => { hideCtx(); fn(); } });
+  const sep = () => el('div', { className: 'sep' });
+  const state = s.state;
+  const kind = srvKind(s.software);
+  const canToggle = state === 'stopped' || state === 'running';
+  const running = state === 'running' || state === 'starting';
+  const menu = $('#ctx');
+  menu.replaceChildren(
+    item(state === 'stopped' ? 'Start' : state === 'running' ? 'Stop' : '…', () => srvToggle(s), '', !canToggle),
+    ...(state === 'running' ? [item('Restart', () => srvRestart(s))] : []),
+    ...(running || state === 'stopping' ? [item('Force stop', () => srvAction(() => invoke('server_kill', { id: s.id })))] : []),
+    sep(),
+    item('Open', () => openServer(s.id)),
+    item('Console', () => openServer(s.id, 'console')),
+    ...(kind ? [item(kind === 'plugins' ? 'Plugins' : 'Mods', () => openServer(s.id, 'content'))] : []),
+    item('Backups', () => openServer(s.id, 'backups')),
+    item('Settings', () => openServer(s.id, 'settings')),
+    sep(),
+    item('Create backup now', () => srvAction(async () => {
+      setStatus(t('Backing up {0}…', [s.name]));
+      const b = await invoke('server_backup_now', { id: s.id });
+      setStatus(t('Backup saved ({0})', [fmtSize(b.size)]));
+    })),
+    item('Open server folder', () => srvAction(() => invoke('server_open_folder', { id: s.id, sub: '' }))),
+    item('Copy address', () => navigator.clipboard.writeText(`localhost:${s.port}`).then(() => setStatus('Address copied'))),
+    sep(),
+    item('Delete', () => srvDelete(s), 'danger-t'));
+  menu.hidden = false;
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px';
+  menu.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';
 }
 
 // ---------- new server ----------
@@ -205,9 +252,9 @@ async function createServer() {
 
 // ---------- server page ----------
 
-async function openServer(id) {
+async function openServer(id, tab = 'console') {
   SRV.open = id;
-  SRV.tab = 'console';
+  SRV.tab = tab;
   SRV.history = [];
   SRV.historyAt = -1;
   SRV.updates = {};
@@ -697,17 +744,7 @@ async function renderServerSettings(body, s) {
   const danger = el('div', { className: 'panel' }, el('h3', { textContent: 'Delete' }));
   danger.style.maxWidth = 'none';
   danger.append(el('div', { className: 'note', textContent: 'Deletes the server with its world and all files for good.' }),
-    el('div', {}, el('button', { className: 'danger', textContent: 'Delete server', onclick: async () => {
-      if (s.state !== 'stopped') { setStatus('Stop the server first', true); return; }
-      if (!(await confirmDialog('Delete server', t('Delete \"{0}\" with its world and all files? This cannot be undone.', [s.name]), 'Delete'))) return;
-      await srvAction(async () => {
-        await invoke('server_delete', { id: s.id });
-        SRV.list = SRV.list.filter((x) => x.id !== s.id);
-        SRV.open = null;
-        setStatus(t('Deleted \"{0}\"', [s.name]));
-        renderServers();
-      });
-    } })));
+    el('div', {}, el('button', { className: 'danger', textContent: 'Delete server', onclick: () => srvDelete(s) })));
 
   const wrap = el('div', { className: 'srv-settings' }, general, perf, el('div', { className: 'actions' }, save), ver, danger);
   body.replaceChildren(wrap);
