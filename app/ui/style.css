@@ -19,7 +19,7 @@
   .nav-btn svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
   .nav-btn:hover:not(:disabled) { background:var(--hover); color:var(--text); }
   .nav-btn.active { background:var(--accent); color:var(--on-accent); box-shadow:0 4px 0 var(--accent-dark); }
-  .nav-btn.active:hover:not(:disabled) { background:var(--accent); color:var(--on-accent); }
+  .nav-btn.active:hover:not(:disabled) { background:var(--hover); color:var(--text); box-shadow:0 4px 0 var(--hover); }
   .nav-spacer { flex:1; }
   #avatar { width:40px; height:40px; border-radius:50%; background:var(--card-s); border:2px solid var(--line); color:var(--accent2); font-weight:700; padding:0; }
 
