@@ -2056,6 +2056,37 @@ async fn server_create_modpack(srv: Srv<'_>, project_id: String, name: String, m
     srv.create_from_modpack(&name, &project_id, memory_mb).await
 }
 
+/// Creates a server from an instance of the launcher (its mods and config, optionally one of its worlds).
+#[tauri::command]
+async fn server_create_from_instance(
+    state: State<'_, AppState>,
+    srv: Srv<'_>,
+    instance_id: String,
+    name: String,
+    memory_mb: u32,
+    world: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if state.active.lock().await.contains(&instance_id) {
+        return Err("Stop the instance first, its files are in use".into());
+    }
+    let instance = Instance::load(&state.dirs, &instance_id).await.map_err(err)?;
+    let label = instance.loader.label().to_lowercase();
+    let software = if label.contains("neoforge") {
+        "neoforge"
+    } else if label.contains("forge") {
+        "forge"
+    } else if label.contains("fabric") {
+        "fabric"
+    } else if label.contains("quilt") {
+        return Err("Quilt does not work on Nyx servers. Use an instance with Fabric, Forge or NeoForge.".into());
+    } else {
+        "vanilla"
+    };
+    let game_dir = instance.game_dir(&state.dirs);
+    let srv = srv.inner().clone();
+    srv.create_from_instance(&name, game_dir, software, &instance.mc_version, memory_mb, world).await
+}
+
 #[tauri::command]
 async fn server_change_version(srv: Srv<'_>, id: String, mc_version: String) -> Result<serde_json::Value, String> {
     let srv = srv.inner().clone();
@@ -2365,6 +2396,7 @@ fn main() {
             server_create,
             server_modpack_search,
             server_create_modpack,
+            server_create_from_instance,
             server_change_version,
             server_update,
             server_delete,
