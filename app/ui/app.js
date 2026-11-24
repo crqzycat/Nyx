@@ -4,6 +4,7 @@ const { listen } = window.__TAURI__.event;
 const win = window.__TAURI__.window.getCurrentWindow();
 const $ = (s) => document.querySelector(s);
 const games = {}; // instance id -> 'starting' | 'running'
+const preparing = new Set(); // instances whose launch is being prepared (modpack check), shown as 'Starting…'
 const names = {}; // instance id -> display name
 
 function el(tag, props = {}, ...kids) {
@@ -59,7 +60,7 @@ function setStatus(text, isError = false) {
 // Several games can run at the same time.
 function playState(id) {
   if (games[id] === 'running') return { text: 'Stop', danger: true, disabled: false };
-  if (games[id] === 'starting') return { text: 'Starting…', danger: false, disabled: true };
+  if (games[id] === 'starting' || preparing.has(id)) return { text: 'Starting…', danger: false, disabled: true };
   return { text: 'Play', danger: false, disabled: false };
 }
 
@@ -158,7 +159,7 @@ async function refresh() {
 
 function toggleGame(id) {
   if (games[id] === 'running') stopGame(id);
-  else if (!games[id]) play(id);
+  else if (!games[id] && !preparing.has(id)) play(id);
 }
 
 async function stopGame(id) {
@@ -167,7 +168,11 @@ async function stopGame(id) {
 }
 
 async function play(id, world = null) {
-  if (!(await packHintBeforePlay(id))) return;
+  preparing.add(id);
+  updateButtons();
+  let proceed = false;
+  try { proceed = await packHintBeforePlay(id); } finally { preparing.delete(id); }
+  if (!proceed) { updateButtons(); return; }
   games[id] = 'starting';
   updateButtons();
   setStatus(t('{0}: Preparing…', [instName(id)]));
