@@ -2001,6 +2001,30 @@ fn cape_rename(ui: State<'_, UiState>, id: String, name: String) -> Result<serde
     ui_settings::cape_rename(&ui.paths, &id, &name)
 }
 
+/// The active Microsoft account with a valid Minecraft token (refreshes it when needed).
+async fn nyx_account(state: &AppState) -> Result<nyx_core::auth::Account, String> {
+    let cid = client_id(&state.dirs).await.ok();
+    match accounts::resolve(&state.client, &state.dirs, cid.as_deref()).await.map_err(err)? {
+        Identity::Online(account) => Ok(account),
+        Identity::Offline(_) => Err("Uploading a cape needs a Microsoft account".into()),
+    }
+}
+
+/// Uploads one of the custom capes as your cape for the Nyx mod.
+#[tauri::command]
+async fn cape_upload_nyx(state: State<'_, AppState>, ui: State<'_, UiState>, id: String) -> Result<(), String> {
+    let png = ui_settings::cape_bytes(&ui.paths, &id)?;
+    let account = nyx_account(&state).await?;
+    nyx_core::nyx_capes::upload(&state.client, &account, &png).await.map_err(err)
+}
+
+/// Removes your cape from the Nyx cape server.
+#[tauri::command]
+async fn cape_remove_nyx(state: State<'_, AppState>) -> Result<(), String> {
+    let account = nyx_account(&state).await?;
+    nyx_core::nyx_capes::remove(&state.client, &account).await.map_err(err)
+}
+
 /// Saves a custom cape as a PNG file, for mods that load their own capes.
 #[tauri::command]
 fn cape_export(ui: State<'_, UiState>, id: String, path: String) -> Result<(), String> {
@@ -2389,6 +2413,8 @@ fn main() {
             cape_remove,
             cape_rename,
             cape_export,
+            cape_upload_nyx,
+            cape_remove_nyx,
             server_software,
             server_versions,
             server_list,

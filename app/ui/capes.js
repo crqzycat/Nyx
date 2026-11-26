@@ -199,15 +199,33 @@ function customCapeSection() {
     actions: [
       el('button', { className: 'm-btn', textContent: 'Edit', onclick: () => openCapeEditor({ name: c.name, src: c.image, replaceId: c.id }) }),
       el('button', { className: 'm-btn', textContent: 'Export', title: 'Save as PNG file', onclick: () => exportCape(c) }),
+      el('button', { className: 'm-btn', textContent: 'Use in Nyx', title: 'Upload as your cape for the Nyx mod', onclick: () => uploadNyxCape(c) }),
       el('button', { className: 'm-icon-btn', textContent: '✎', title: 'Rename cape', onclick: () => renameCape(c) }),
       el('button', { className: 'm-icon-btn del', textContent: '✕', title: 'Remove', onclick: () => removeCape(c) })],
   }));
   const head = el('div', { className: 'cape-add' },
     el('div', { className: 'note', textContent: 'Minecraft only lets you wear capes your account owns. Custom capes are kept here to preview, edit and export as PNG for mods that load their own capes.' }),
-    el('div', { className: 'cape-add-row' }, capeDropZone(), el('button', { className: 'primary', textContent: 'Create cape', onclick: () => openCapeEditor({}) })));
+    el('div', { className: 'cape-add-row' }, capeDropZone(), el('button', { className: 'primary', textContent: 'Create cape', onclick: () => openCapeEditor({}) }), el('button', { className: 'm-btn', textContent: 'Remove my Nyx cape', title: 'Removes your cape from the Nyx cape server', onclick: removeNyxCape })));
   const sec = skinSection('customCapes', 'Custom capes', CP.custom.length, cards, 'No custom capes yet. Create one or add a PNG file.');
   sec.querySelector('.sk-head').after(head);
   return sec;
+}
+
+// Nyx cape server: upload a custom cape so the Nyx mod shows it to everyone who runs the mod.
+async function uploadNyxCape(c) {
+  await skinAction('cape', async () => {
+    setStatus('Uploading your cape to Nyx…');
+    await invoke('cape_upload_nyx', { id: c.id });
+    setStatus('Your Nyx cape is uploaded. Start the game with the Nyx mod to see it.');
+  });
+}
+
+async function removeNyxCape() {
+  await skinAction('cape', async () => {
+    setStatus('Removing your Nyx cape…');
+    await invoke('cape_remove_nyx');
+    setStatus('Your Nyx cape was removed.');
+  });
 }
 
 // Preview of the current skin from the front and from behind with the selected cape.
