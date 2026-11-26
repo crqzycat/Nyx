@@ -17,6 +17,7 @@ pub mod manifest;
 pub mod modrinth;
 pub mod modpack;
 pub mod mods;
+pub mod nyx_capes;
 pub mod paths;
 pub mod profile;
 pub mod rules;
