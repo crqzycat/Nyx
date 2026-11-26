@@ -317,6 +317,41 @@ pub async fn install(
     Ok(added)
 }
 
+/// Adds a mod that Nyx ships itself (not on Modrinth). An older copy with the same project id is replaced.
+pub async fn add_bundled(
+    dirs: &Dirs,
+    inst: &Instance,
+    project_id: &str,
+    title: &str,
+    version: &str,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<()> {
+    safe_name(filename)?;
+    let dir = content_dir(dirs, inst, Kind::Mod, None)?;
+    tokio::fs::create_dir_all(&dir).await?;
+    let mut records = load_records(dirs, inst, Kind::Mod).await?;
+    for old in records.iter().filter(|r| r.project_id == project_id) {
+        if old.filename != filename {
+            let _ = tokio::fs::remove_file(dir.join(&old.filename)).await;
+        }
+    }
+    records.retain(|r| r.project_id != project_id);
+    tokio::fs::write(dir.join(filename), bytes).await?;
+    let _ = tokio::fs::remove_file(dir.join(format!("{filename}.disabled"))).await;
+    records.push(InstalledMod {
+        project_id: project_id.to_string(),
+        version_id: version.to_string(),
+        version_number: version.to_string(),
+        title: title.to_string(),
+        filename: filename.to_string(),
+        icon_url: None,
+        dependency: false,
+        world: None,
+    });
+    save_records(dirs, inst, Kind::Mod, &records).await
+}
+
 pub async fn set_enabled(
     dirs: &Dirs,
     inst: &Instance,

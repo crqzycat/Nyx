@@ -18,6 +18,7 @@ pub mod modrinth;
 pub mod modpack;
 pub mod mods;
 pub mod nyx_capes;
+pub mod nyx_mod;
 pub mod paths;
 pub mod profile;
 pub mod rules;
