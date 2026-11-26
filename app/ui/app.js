@@ -983,6 +983,36 @@ async function loadGeneral() {
     setMemField('gMax', st.default_max_mem_mb);
     $('#gJava').value = st.java_path || '';
   } catch (e) { setStatus(String(e), true); }
+  loadNyxModState();
+}
+
+async function loadNyxModState() {
+  try {
+    const st = await invoke('nyx_mod_status');
+    $('#gNyxAuto').checked = !!st.auto;
+    $('#nyxModState').textContent = `Bundled version: ${st.version}`;
+  } catch (e) { setStatus(String(e), true); }
+}
+
+$('#gNyxAuto').onchange = async (e) => {
+  try { await invoke('nyx_mod_set_auto', { enabled: e.target.checked }); }
+  catch (err) { setStatus(String(err), true); }
+};
+
+$('#gNyxAddAll').onclick = async () => {
+  try {
+    setStatus('Adding Nyx-Mod to your Fabric instances…');
+    const report = await invoke('nyx_mod_add_all');
+    setStatus(nyxModSummary(report), report.failed.length > 0);
+  } catch (e) { setStatus(String(e), true); }
+};
+
+// One line for the status bar: how many instances got the mod, which were skipped and what failed.
+function nyxModSummary(r) {
+  const parts = [`Nyx-Mod added to ${r.added.length} instance(s)`];
+  if (r.skipped.length) parts.push(`${r.skipped.length} skipped (not Fabric with Minecraft 26.3)`);
+  if (r.failed.length) parts.push(`failed: ${r.failed.map(([name, err]) => `${name} (${err})`).join(', ')}`);
+  return parts.join('. ');
 }
 
 $('#gJavaBrowse').onclick = async () => {

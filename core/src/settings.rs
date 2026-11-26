@@ -26,11 +26,28 @@ pub struct Settings {
     /// Application (client) ID of the Azure app used for the Microsoft login
     #[serde(default)]
     pub client_id: Option<String>,
+    /// Put Nyx-Mod into every new Fabric instance
+    #[serde(default = "default_true")]
+    pub nyx_mod_auto_add: bool,
+    /// The Nyx-Mod version the user was already asked about
+    #[serde(default)]
+    pub nyx_mod_seen: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { default_min_mem_mb: default_min(), default_max_mem_mb: default_max(), java_path: None, client_id: None }
+        Self {
+            default_min_mem_mb: default_min(),
+            default_max_mem_mb: default_max(),
+            java_path: None,
+            client_id: None,
+            nyx_mod_auto_add: true,
+            nyx_mod_seen: String::new(),
+        }
     }
 }
 

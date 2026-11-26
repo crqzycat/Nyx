@@ -201,7 +201,14 @@ async fn create_instance(
             return Err(format!("{} does not support Minecraft {mc_version}", loader.label()));
         }
     }
-    Instance::create(&state.dirs, name.trim(), &mc_version, loader).await.map_err(err)
+    let inst = Instance::create(&state.dirs, name.trim(), &mc_version, loader).await.map_err(err)?;
+    if Settings::load(&state.dirs).await.nyx_mod_auto_add {
+        // a failure here must not block the new instance; the settings page can add the mod later
+        if let Err(e) = nyx_core::nyx_mod::install_into(&state.client, &state.dirs, &inst).await {
+            eprintln!("Nyx-Mod could not be added to {}: {e:#}", inst.name);
+        }
+    }
+    Ok(inst)
 }
 
 #[tauri::command]
@@ -2025,6 +2032,47 @@ async fn cape_remove_nyx(state: State<'_, AppState>) -> Result<(), String> {
     nyx_core::nyx_capes::remove(&state.client, &account).await.map_err(err)
 }
 
+/// Nyx-Mod status for the question after a launcher update and for the settings page.
+#[tauri::command]
+async fn nyx_mod_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let settings = Settings::load(&state.dirs).await;
+    let version = nyx_core::nyx_mod::bundled_version();
+    Ok(json!({
+        "version": version,
+        "auto": settings.nyx_mod_auto_add,
+        "ask": settings.nyx_mod_seen != version,
+    }))
+}
+
+/// Answer to the question after an update. The question is not asked again for this version.
+/// `add` puts Nyx-Mod into all Fabric instances now.
+#[tauri::command]
+async fn nyx_mod_answer(state: State<'_, AppState>, add: bool) -> Result<serde_json::Value, String> {
+    let mut settings = Settings::load(&state.dirs).await;
+    settings.nyx_mod_seen = nyx_core::nyx_mod::bundled_version();
+    settings.save(&state.dirs).await.map_err(err)?;
+    if !add {
+        return Ok(json!({ "added": [], "skipped": [], "failed": [] }));
+    }
+    let report = nyx_core::nyx_mod::add_to_all(&state.client, &state.dirs).await.map_err(err)?;
+    Ok(json!(report))
+}
+
+/// Switches the automatic adding for new Fabric instances on or off.
+#[tauri::command]
+async fn nyx_mod_set_auto(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    let mut settings = Settings::load(&state.dirs).await;
+    settings.nyx_mod_auto_add = enabled;
+    settings.save(&state.dirs).await.map_err(err)
+}
+
+/// Settings button: puts Nyx-Mod into all Fabric instances now.
+#[tauri::command]
+async fn nyx_mod_add_all(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let report = nyx_core::nyx_mod::add_to_all(&state.client, &state.dirs).await.map_err(err)?;
+    Ok(json!(report))
+}
+
 /// Saves a custom cape as a PNG file, for mods that load their own capes.
 #[tauri::command]
 fn cape_export(ui: State<'_, UiState>, id: String, path: String) -> Result<(), String> {
@@ -2415,6 +2463,10 @@ fn main() {
             cape_export,
             cape_upload_nyx,
             cape_remove_nyx,
+            nyx_mod_status,
+            nyx_mod_answer,
+            nyx_mod_set_auto,
+            nyx_mod_add_all,
             server_software,
             server_versions,
             server_list,
