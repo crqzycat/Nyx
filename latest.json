@@ -1,0 +1,15 @@
+{
+  "version": "1.0.7",
+  "notes": "Nyx mod with cape upload and automatic installation into Fabric instances",
+  "pub_date": "2026-11-26T10:24:56Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzFtc2VtQVlDOVhsYjdVVUV3VVRuQllNUk1ieGl2aDVGSlZqN3o4Yi91OXhzYXEwNmlueWZjajBPSTJBdmlaa29DMGkvSGdDTFVRcTJoRWNkRWxIQUFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1Njg4NDA4CWZpbGU6Tnl4XzEuMC43X3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjAuNwpZTjllUDFkL2o3NFVDVGRISTdEYjhxUVhEM2xNTTkyeVBqOXpRUFhNZkozWHFIaXh4YlNsMktVQ0FiWHBjVTZ0RXFQU3JsRHFvZjhSSHhzVFNCWkZBUT09Cg==",
+      "url": "https://nyx-launcher.at/download/Nyx_1.0.7_x64-setup.exe"
+    },
+    "linux-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzVzb2RMWHVwU3IrODk2UTRnVGNsUEVaZ0pNYlE1aXlhOG43bEY0VkZXOG1kUFdhenQyWHNMdWVGdWVtM3YwSE5meGV3WDJlNUNUY2xmZ1Q4WjlGaXdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1Njg4MjY5CWZpbGU6Tnl4XzEuMC43X2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4wLjcKbWhXdW1sWldHL0I0Z3FCUnRnem1vMm00THZWZkpiK3BaR1hTbXpiWVdaQkRSN3QxZHkyZXZ2L2FoSDVCZ2dqQUxhR2RXaFcxUENicVlkRWt1NDJLRGc9PQo=",
+      "url": "https://nyx-launcher.at/download/Nyx_1.0.7_amd64.AppImage"
+    }
+  }
+}
