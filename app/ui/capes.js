@@ -266,13 +266,13 @@ const CE = {
   ctx: null, canvas: null, stage: null, view: null, hover: null, guide: null, coord: null,
   tool: 'pencil', size: 1, color: '#8b5cf6', alpha: 255,
   undo: [], redo: [], last: null, start: null, snap: null, drawing: false, pan: null, space: false,
-  z: 20, ox: 0, oy: 0, replaceId: null, dirty: false, skinImg: null, slim: false,
+  z: 20, zFit: 20, ox: 0, oy: 0, replaceId: null, dirty: false, skinImg: null, slim: false,
   mirror: false, fillShape: false, guideOn: true, gridOn: false, nyx: false,
   recent: [], anim: 0, t: 0, still: false,
 };
 const CE_SHAPES = ['line', 'rect', 'ellipse'];
 const CE_VIEW = { w: 22, h: 20 }; // the cape net lives in x 0–21, y 0–16; labels sit just below
-const CE_ZOOM = { min: 4, max: 80 };
+const CE_ZOOM = { in: 4 }; // zooming in goes up to 4x the fitted size; zooming out never goes below it
 const PALETTE = ['#000000', '#3f3f3f', '#7f7f7f', '#bfbfbf', '#ffffff', '#8b5cf6', '#3b82f6', '#06b6d4', '#22c55e', '#84cc16', '#eab308', '#f97316', '#ef4444', '#ec4899', '#a855f7', '#1e3a8a', '#14532d', '#7c2d12', '#581c87', '#831843', '#fbbf24', '#fde68a', '#fca5a5', '#a7f3d0'];
 
 const parseHex = (hex) => { const h = expandHex(hex); return [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); };
@@ -495,14 +495,15 @@ function ceSyncFlags() {
 function ceApplyView() {
   if (!CE.stage) return;
   const vw = CE.view.clientWidth, vh = CE.view.clientHeight;
-  CE.ox = Math.min(Math.max(0, CE.ox), Math.max(0, 64 * CE.z - vw));
-  CE.oy = Math.min(Math.max(0, CE.oy), Math.max(0, 32 * CE.z - vh));
+  // only pan inside the cape net, never into the unused part of the texture
+  CE.ox = Math.min(Math.max(0, CE.ox), Math.max(0, CE_VIEW.w * CE.z - vw));
+  CE.oy = Math.min(Math.max(0, CE.oy), Math.max(0, CE_VIEW.h * CE.z - vh));
   Object.assign(CE.stage.style, { width: 64 * CE.z + 'px', height: 32 * CE.z + 'px', left: -CE.ox + 'px', top: -CE.oy + 'px' });
 }
 
 // Zooms around a point of the viewport, so the pixel under the pointer stays put.
 function ceZoom(factor, px, py) {
-  const nz = Math.min(CE_ZOOM.max, Math.max(CE_ZOOM.min, Math.round(CE.z * factor)));
+  const nz = Math.min(CE.zFit * CE_ZOOM.in, Math.max(CE.zFit, Math.round(CE.z * factor)));
   if (nz === CE.z) return;
   const ux = (px + CE.ox) / CE.z, uy = (py + CE.oy) / CE.z;
   CE.z = nz;
@@ -518,7 +519,8 @@ function ceZoomCenter(factor) {
 // Fits the cape net into the viewport and shows its top left corner.
 function ceFit() {
   const vw = CE.view.clientWidth || 660;
-  CE.z = Math.max(CE_ZOOM.min, Math.floor(vw / CE_VIEW.w));
+  CE.zFit = Math.max(4, Math.floor(vw / CE_VIEW.w));
+  CE.z = CE.zFit;
   CE.ox = 0; CE.oy = 0;
   ceApplyView();
 }
@@ -680,7 +682,7 @@ async function openCapeEditor({ name = '', src = null, replaceId = null }) {
   Object.assign(CE, {
     undo: [], redo: [], dirty: false, replaceId, tool: 'pencil', last: null, start: null, snap: null,
     drawing: false, pan: null, space: false, size: 1, mirror: false, fillShape: false,
-    guideOn: true, gridOn: false, nyx: false, ox: 0, oy: 0,
+    guideOn: true, gridOn: false, nyx: false, ox: 0, oy: 0, zFit: 20, z: 20,
   });
   const canvas = el('canvas', { id: 'ceCanvas', width: 64, height: 32 });
   CE.canvas = canvas;
