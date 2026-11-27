@@ -101,14 +101,16 @@ async function loadCapes() {
 }
 
 // ---------- cards ----------
-function capeCard({ name, src, none = false, inUse = false, selected = false, onSelect, actions = [] }) {
+function capeCard({ name, src, none = false, inUse = false, selected = false, onSelect, actions = [], menu = null }) {
   const canvas = el('canvas', { width: 60, height: 96, className: 'cape-fig' });
   if (!none) loadImage(src).then((img) => drawCapeFlat(canvas, img));
   const view = el('div', { className: 'sk-view', title: none ? 'No cape' : 'Preview', onclick: onSelect },
     none ? el('div', { className: 'cape-none', textContent: '✕' }) : canvas,
     ...(inUse ? [el('span', { className: 'sk-badge', textContent: 'In use' })] : []));
-  return el('div', { className: 'skin-card cape-card' + (inUse ? ' in-use' : '') + (selected ? ' selected' : '') }, view,
+  const card = el('div', { className: 'skin-card cape-card' + (inUse ? ' in-use' : '') + (selected ? ' selected' : '') }, view,
     el('div', { className: 'sk-name', textContent: name, title: name }), el('div', { className: 'sk-actions' }, ...actions));
+  if (menu) card.oncontextmenu = (e) => { e.preventDefault(); menu(e.clientX, e.clientY); };
+  return card;
 }
 
 async function useCape(id) {
@@ -136,6 +138,7 @@ function ownedCapeSection() {
     for (const c of CP.owned) {
       cards.push(capeCard({ name: c.alias, src: c.image, inUse: c.active, selected: CP.preview && CP.preview.src === c.image,
         onSelect: () => { CP.preview = { src: c.image }; renderSkins(); },
+        menu: (x, y) => showCapeCtx(x, y, c, true),
         actions: [
           ...(c.active ? [] : [el('button', { className: 'primary small', textContent: 'Use', onclick: () => useCape(c.id) })]),
           el('button', { className: 'm-btn', textContent: 'Edit a copy', title: 'Opens a copy in the cape editor', onclick: () => openCapeEditor({ name: c.alias, src: c.image }) })],
@@ -208,12 +211,13 @@ function customCapeSection() {
   const cards = CP.custom.map((c) => capeCard({
     name: c.name, src: c.image, selected: CP.preview && CP.preview.src === c.image,
     onSelect: () => { CP.preview = { src: c.image }; renderSkins(); },
+    menu: (x, y) => showCapeCtx(x, y, c, false),
     actions: [
       el('button', { className: 'm-btn', textContent: 'Edit', onclick: () => openCapeEditor({ name: c.name, src: c.image, replaceId: c.id }) }),
       el('button', { className: 'm-btn', textContent: 'Export', title: 'Save as PNG file', onclick: () => exportCape(c) }),
       el('button', { className: 'm-btn', textContent: 'Use in Nyx', title: 'Upload as your cape for the Nyx mod', onclick: () => uploadNyxCape(c) }),
       el('button', { className: 'm-icon-btn', textContent: '✎', title: 'Rename cape', onclick: () => renameCape(c) }),
-      el('button', { className: 'm-icon-btn del', textContent: '✕', title: 'Remove', onclick: () => removeCape(c) })],
+      el('button', { className: 'm-icon-btn del-cape', textContent: '✕', title: 'Remove', onclick: () => removeCape(c) })],
   }));
   const head = el('div', { className: 'cape-add' },
     el('div', { className: 'note', textContent: 'Minecraft only lets you wear capes your account owns. Custom capes are kept here to preview, edit and export as PNG for mods that load their own capes.' }),
@@ -258,6 +262,29 @@ function capePreviewPanel() {
 
 function capeSections() {
   return [ownedCapeSection(), customCapeSection()];
+}
+
+// Right-click menu for a cape card, same look and placement as the instance and server menus.
+function showCapeCtx(x, y, c, owned) {
+  const item = (label, fn, cls = '') => el('button', { className: cls, textContent: label, onclick: () => { hideCtx(); fn(); } });
+  const preview = item(tr('Show preview'), () => { CP.preview = { src: c.image }; renderSkins(); });
+  const items = owned
+    ? [item(c.active ? tr('Take off') : tr('Wear'), () => useCape(c.active ? null : c.id)),
+      preview,
+      item(tr('Edit a copy'), () => openCapeEditor({ name: c.alias, src: c.image }))]
+    : [preview,
+      item(tr('Edit'), () => openCapeEditor({ name: c.name, src: c.image, replaceId: c.id })),
+      item(tr('Export'), () => exportCape(c)),
+      item(tr('Use in Nyx'), () => uploadNyxCape(c)),
+      item(tr('Rename'), () => renameCape(c)),
+      el('div', { className: 'sep' }),
+      item(tr('Remove'), () => removeCape(c), 'danger-t')];
+  const menu = $('#ctx');
+  menu.replaceChildren(...items);
+  menu.hidden = false;
+  const r = menu.getBoundingClientRect();
+  menu.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + 'px';
+  menu.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 4)) + 'px';
 }
 
 // ---------- editor ----------
