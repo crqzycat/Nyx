@@ -557,6 +557,8 @@
     .ce-side { flex-direction:row; justify-content:center; flex-wrap:wrap; }
   }
 
+  .m-icon-btn.del-cape:hover:not(:disabled) { color:var(--danger); }
+
   /* favorites */
   .fav-star { color:var(--dim); font-size:calc(17px * var(--fz)); }
   .fav-star.on { color:#facc15; }

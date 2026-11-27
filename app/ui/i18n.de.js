@@ -1159,4 +1159,8 @@ I18N.de = {
   "Unused": "Ungenutzt",
   "Uploading your cape to Nyx…": "Dein Cape wird zu Nyx hochgeladen…",
   "Your Nyx cape is uploaded. Start the game with the Nyx mod to see it.": "Dein Nyx-Cape ist hochgeladen. Starte das Spiel mit dem Nyx-Mod, um es zu sehen.",
+  "Take off": "Ablegen",
+  "Wear": "Anlegen",
+  "Show preview": "Vorschau anzeigen",
+  "Use in Nyx": "In Nyx verwenden",
 };
