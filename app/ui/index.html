@@ -55,15 +55,17 @@
       <div class="m-toolbar">
         <input id="dSearch" placeholder="Search Modrinth…">
         <select id="dVersion"><option value="">Any version</option></select>
-        <select id="dSort">
+        <select id="dSort" title="Sort by">
           <option value="relevance">Relevance</option><option value="downloads">Downloads</option>
           <option value="follows">Follows</option><option value="newest">Newest</option><option value="updated">Recently updated</option>
         </select>
-        <select id="dLoader">
-          <option value="">Any loader</option><option value="fabric">Fabric</option><option value="quilt">Quilt</option>
-          <option value="forge">Forge</option><option value="neoforge">NeoForge</option>
+        <select id="dLimit" title="Results per page">
+          <option value="10">10 per page</option><option value="20" selected>20 per page</option>
+          <option value="50">50 per page</option><option value="100">100 per page</option>
         </select>
+        <button class="m-btn" id="dFilterBtn">Filters</button>
       </div>
+      <div class="mr-filters" id="dFilters" hidden></div>
       <div class="list" id="dResults"></div>
       <div class="pager" id="dPager"></div>
     </section>
@@ -477,7 +479,19 @@
       <button class="m-chip" data-k="datapack">Datapacks</button>
       <select id="addWorld"></select>
     </div>
-    <input id="addSearch" placeholder="Search Modrinth…">
+    <div class="m-toolbar">
+      <input id="addSearch" placeholder="Search Modrinth…">
+      <select id="addSort" title="Sort by">
+        <option value="relevance">Relevance</option><option value="downloads">Downloads</option>
+        <option value="follows">Follows</option><option value="newest">Newest</option><option value="updated">Recently updated</option>
+      </select>
+      <select id="addLimit" title="Results per page">
+        <option value="10">10 per page</option><option value="20" selected>20 per page</option>
+        <option value="50">50 per page</option><option value="100">100 per page</option>
+      </select>
+      <button class="m-btn" id="addFilterBtn">Filters</button>
+    </div>
+    <div class="mr-filters" id="addFilters" hidden></div>
     <div class="list" id="addResults"></div>
     <div class="pager" id="addPager"></div>
   </div>
@@ -677,6 +691,7 @@
 <script src="sounds.js"></script>
 <script src="feed.js"></script>
 <script src="app.js"></script>
+<script src="filters.js"></script>
 <script src="library.js"></script>
 <script src="pages.js"></script>
 <script src="skins.js"></script>
