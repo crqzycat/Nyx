@@ -1,15 +1,15 @@
 {
-  "version": "1.0.8",
-  "notes": "Neu: Cape-Editor mit Zoom, Vorlagen und Rechtsklick-Menü. Capes lassen sich wieder löschen.",
-  "pub_date": "2026-11-27T12:02:25Z",
+  "version": "1.0.9",
+  "notes": "Modrinth-Filter, Sortierung und Seitengröße",
+  "pub_date": "2026-12-01T10:40:58Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzNvck9UaWQrQ3pVaGRTbW0xTzZLOExVVUxrZER4VDd5VzRGREtOcDlVV2x3WEJPbmRPMVl4YzcrNG1MOEoyRGdxNUlKYmVNTVMrVWFnQ2dpTHhXVGdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1NzgwNjkwCWZpbGU6Tnl4XzEuMC44X3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjAuOAord1RVNWFmeERybWNnR1RhVXNJbE9lcjJReG11RTM1NDBDV1dwR05saVhJWkx0UVorMmpiMGpvODg5ZnF1V01zNFZGRGV2bHJjd3lpVkVJUUN5SUxCQT09Cg==",
-      "url": "https://nyx-launcher.at/download/Nyx_1.0.8_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzdZWFdnemltVm84S3hKYmhJa3AxTGlWdHljMXdDWmN1NDd1TWUvK0RLZ0xQR2xOck1JQVNpZWZ3R2ozeDlnd1RUcnlUV3VMRklKaCsyeG0xY1dhY1FvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIxMTgzCWZpbGU6Tnl4XzEuMC45X3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjAuOQp2eWlsUDl0bXJGL2xLV0pIb1ZDRDJHWEtZRnJsNTlTMWdXTklKdGNsNEVQTzNTd0Q5QVdSeUFUMmtCS3lDRk5VZXRYSzBIU050K2pld01lTFpmYndDZz09Cg==",
+      "url": "https://nyx-launcher.at/download/Nyx_1.0.9_x64-setup.exe"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzRKSzgwK3JpR0JFZ09qTTZzM1llRDZIbjFBbVJFaXE2YlduRDEwN0lNTmxhNEJTc0hUTkVWbGd2WFhmemRIb0ozZ3hYa3gyOUtMcUpraHd5cHU2SVFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk1NzgwNTc5CWZpbGU6Tnl4XzEuMC44X2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4wLjgKZE85dkNHUittZENtVVJaNVZKTkI3cm5tajNyVnBjOVJ5Qy9SMnZYcmhYbHhhSFg0N2VvNUY4TXFOeWQ0WDFVSnJHUTVPUmtDa2swWkV3R214cDBUQ3c9PQo=",
-      "url": "https://nyx-launcher.at/download/Nyx_1.0.8_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEY3dZS001T2JySlpRWERSa1R5cjljemJqS2ExOVg2RlJMTUxiNW53eHROZ0VhdzdKWTVuV3BybGxmWjFtK2oxc3NNSy9Cdk1BRXEyU1J2ZklaYnNPYWdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIxMjU5CWZpbGU6Tnl4XzEuMC45X2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4wLjkKRVN1b1RBZEVrckM5TlZwcVhGS2JoS0dROXN1azVnVnFpMHQ3bzVXdEtpK3dCNkpodmFWQ3hXWjZFVjlUbVBXL2tFaG9lWjhUU3FBUU9JZ3FiejFmQXc9PQo=",
+      "url": "https://nyx-launcher.at/download/Nyx_1.0.9_amd64.AppImage"
     }
   }
 }
