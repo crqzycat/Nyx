@@ -1315,6 +1315,142 @@ async fn discover_search(
         .map_err(err)
 }
 
+/// Facet groups from the page: only plain tokens like `categories:fabric` or `client_side:required` get through.
+fn clean_facets(groups: Vec<Vec<String>>) -> Result<Vec<Vec<String>>, String> {
+    let ok = |s: &str| {
+        !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-:+!=".contains(c))
+    };
+    let mut out = Vec::new();
+    for g in groups.into_iter().take(40) {
+        let g: Vec<String> = g.into_iter().take(40).collect();
+        if g.is_empty() {
+            continue;
+        }
+        if !g.iter().all(|s| ok(s)) {
+            return Err("invalid filter".into());
+        }
+        out.push(g);
+    }
+    Ok(out)
+}
+
+/// One Modrinth search with free facets, sort order and page size (like the filters on the website).
+async fn modrinth_search_raw(
+    client: &reqwest::Client,
+    project_type: &str,
+    query: &str,
+    mut facets: Vec<Vec<String>>,
+    sort: Option<&str>,
+    offset: u32,
+    limit: u32,
+) -> Result<serde_json::Value, String> {
+    facets.insert(0, vec![format!("project_type:{project_type}")]);
+    let index = match sort {
+        Some(s @ ("relevance" | "downloads" | "follows" | "newest" | "updated")) => s,
+        _ => "relevance",
+    };
+    let resp = client
+        .get("https://api.modrinth.com/v2/search")
+        .query(&[
+            ("query", query.to_string()),
+            ("facets", serde_json::to_string(&facets).map_err(err)?),
+            ("index", index.to_string()),
+            ("offset", offset.min(9900).to_string()),
+            ("limit", limit.clamp(5, 100).to_string()),
+        ])
+        .send()
+        .await
+        .map_err(err)?;
+    if !resp.status().is_success() {
+        return Err(format!("Modrinth answered with {}", resp.status()));
+    }
+    let body = resp.bytes().await.map_err(err)?;
+    serde_json::from_slice(&body).map_err(err)
+}
+
+/// Discover page: search with the Modrinth filters (categories, loaders, environment, version, open source).
+#[tauri::command]
+async fn discover_search_ex(
+    state: State<'_, AppState>,
+    project_type: String,
+    query: String,
+    facets: Vec<Vec<String>>,
+    sort: Option<String>,
+    offset: u32,
+    limit: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    const TYPES: [&str; 5] = ["mod", "modpack", "resourcepack", "shader", "datapack"];
+    if !TYPES.contains(&project_type.as_str()) {
+        return Err("unknown project type".into());
+    }
+    let facets = clean_facets(facets)?;
+    modrinth_search_raw(&state.client, &project_type, &query, facets, sort.as_deref(), offset, limit.unwrap_or(20)).await
+}
+
+/// "Add content" of an instance: the game version and loader of the instance are always applied, the rest comes from the filters.
+#[tauri::command]
+async fn search_mods_ex(
+    state: State<'_, AppState>,
+    id: String,
+    kind: Kind,
+    query: String,
+    facets: Vec<Vec<String>>,
+    sort: Option<String>,
+    offset: u32,
+    limit: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    if kind == Kind::Mod && instance.loader == Loader::Vanilla {
+        return Err("Mods need a mod loader. Create an instance with Fabric, Quilt, Forge or NeoForge.".into());
+    }
+    let mut all = clean_facets(facets)?;
+    all.push(vec![format!("versions:{}", instance.mc_version)]);
+    let loaders: Option<Vec<String>> = kind.loaders(instance.loader).map(|l| l.iter().map(|s| s.to_string()).collect());
+    if let Some(l) = loaders.filter(|l| !l.is_empty()) {
+        all.push(l.into_iter().map(|x| format!("categories:{x}")).collect());
+    }
+    let project_type = kind.project_type().to_string();
+    modrinth_search_raw(&state.client, &project_type, &query, all, sort.as_deref(), offset, limit.unwrap_or(20)).await
+}
+
+/// Categories, loaders and game versions of Modrinth, for the filter panel.
+#[tauri::command]
+async fn modrinth_tags(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    async fn get(client: &reqwest::Client, what: &str) -> Result<serde_json::Value, String> {
+        let resp = client.get(format!("https://api.modrinth.com/v2/tag/{what}")).send().await.map_err(err)?;
+        if !resp.status().is_success() {
+            return Err(format!("Modrinth answered with {}", resp.status()));
+        }
+        let body = resp.bytes().await.map_err(err)?;
+        serde_json::from_slice(&body).map_err(err)
+    }
+    let (cats, loaders, versions) = tokio::try_join!(
+        get(&state.client, "category"),
+        get(&state.client, "loader"),
+        get(&state.client, "game_version"),
+    )?;
+    let slim = |v: &serde_json::Value, keys: &[&str]| -> Vec<serde_json::Value> {
+        v.as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|x| {
+                        let mut o = serde_json::Map::new();
+                        for k in keys {
+                            o.insert((*k).to_string(), x[*k].clone());
+                        }
+                        serde_json::Value::Object(o)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    Ok(json!({
+        "categories": slim(&cats, &["name", "project_type", "header"]),
+        "loaders": slim(&loaders, &["name", "supported_project_types"]),
+        "game_versions": slim(&versions, &["version", "version_type"]),
+    }))
+}
+
 /// First of these keys that holds a text (the data of the pack comes from `nyx-core`, so the names are looked up).
 fn text_of(v: &serde_json::Value, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|k| v[*k].as_str().filter(|s| !s.is_empty()).map(String::from))
@@ -2357,6 +2493,9 @@ fn main() {
             remove_account,
             login,
             discover_search,
+            discover_search_ex,
+            search_mods_ex,
+            modrinth_tags,
             get_skin,
             detect_launchers,
             import_external,

@@ -720,3 +720,14 @@
   select:hover { border-color:var(--accent2); }
   select option, select optgroup { background:var(--card); color:var(--text); }
   select:disabled { opacity:.5; cursor:default; }
+
+  /* Modrinth-style filters */
+  .mr-filters { background:var(--card-s); border:var(--bw) solid var(--line); border-radius:calc(12px * var(--rs)); padding:12px 14px; margin-bottom:12px; max-height:38vh; overflow:auto; flex-shrink:0; }
+  .mr-filters[hidden] { display:none; }
+  .mr-sec { margin-bottom:10px; }
+  .mr-h { font-size:calc(12px * var(--fz)); color:var(--accent2); font-weight:600; margin-bottom:6px; }
+  .mr-chips { display:flex; flex-wrap:wrap; gap:6px; }
+  .mr-chips .m-chip { padding:4px 11px; }
+  .m-chip.out { background:color-mix(in srgb, #e5484d 22%, transparent); color:#ff8f93; border-color:transparent; text-decoration:line-through; }
+  .mr-foot { display:flex; justify-content:flex-end; }
+  .m-btn.active { border-color:var(--accent); color:var(--accent2); }
