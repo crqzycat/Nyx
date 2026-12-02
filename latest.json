@@ -1,15 +1,15 @@
 {
-  "version": "1.0.9",
-  "notes": "Modrinth-Filter, Sortierung und Seitengröße",
-  "pub_date": "2026-12-01T10:40:58Z",
+  "version": "1.1.0",
+  "notes": "Instanz-Sync mit gemeinsamem Modus, Import aus anderen Instanzen",
+  "pub_date": "2026-12-02T11:17:19Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzdZWFdnemltVm84S3hKYmhJa3AxTGlWdHljMXdDWmN1NDd1TWUvK0RLZ0xQR2xOck1JQVNpZWZ3R2ozeDlnd1RUcnlUV3VMRklKaCsyeG0xY1dhY1FvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIxMTgzCWZpbGU6Tnl4XzEuMC45X3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjAuOQp2eWlsUDl0bXJGL2xLV0pIb1ZDRDJHWEtZRnJsNTlTMWdXTklKdGNsNEVQTzNTd0Q5QVdSeUFUMmtCS3lDRk5VZXRYSzBIU050K2pld01lTFpmYndDZz09Cg==",
-      "url": "https://nyx-launcher.at/download/Nyx_1.0.9_x64-setup.exe"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzRnU0R4TngyYm5qUEo0WXhtU3ZaakFEQTVIeEJuWlNiNlljdTdZMXRhSy9EdjB1Y3dXZmxVaXErZzNuL2dHMjllUXhzMGc1QXdIb1VmOXBlWHpLWHdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjA5OTUwCWZpbGU6Tnl4XzEuMS4wX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjEuMAo4dU03TTJ6RGloZkhZWEZDaHVmYWdlb01WL3hOVWlGRlY2dVBVaENaQTNwaHQ0WVBWVG9iWEQ5U0d1OUF0S3VjRU83RGV3SzNxWk53dHA2bllqdlpEZz09Cg==",
+      "url": "https://nyx-launcher.at/download/Nyx_1.1.0_x64-setup.exe"
     },
     "linux-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEY3dZS001T2JySlpRWERSa1R5cjljemJqS2ExOVg2RlJMTUxiNW53eHROZ0VhdzdKWTVuV3BybGxmWjFtK2oxc3NNSy9Cdk1BRXEyU1J2ZklaYnNPYWdzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MTIxMjU5CWZpbGU6Tnl4XzEuMC45X2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4wLjkKRVN1b1RBZEVrckM5TlZwcVhGS2JoS0dROXN1azVnVnFpMHQ3bzVXdEtpK3dCNkpodmFWQ3hXWjZFVjlUbVBXL2tFaG9lWjhUU3FBUU9JZ3FiejFmQXc9PQo=",
-      "url": "https://nyx-launcher.at/download/Nyx_1.0.9_amd64.AppImage"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzFVaUFGK0xrUTE4dWFUa0J5L0RheFZSZHg2QUtydkh0N0EvYlkydjV2NlJ2TVpEV3NsRk84amxiRlRkMHhOWms3eHFnd2J5TUdaYXpkeDhwaHFKQVEwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2MjA5OTA0CWZpbGU6Tnl4XzEuMS4wX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4xLjAKU3NKSDNCU0RWM0FwcFRkSUlqd1AyZzJ0Rzhsd3V2YVNnT2pQQU02dHIweWZEMjg2aTR2MWlTODQ4cmhTTHpmS1JxR212L3dXbFVPV0tRWFFrcC94QUE9PQo=",
+      "url": "https://nyx-launcher.at/download/Nyx_1.1.0_amd64.AppImage"
     }
   }
 }
