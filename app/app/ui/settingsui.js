@@ -692,12 +692,17 @@ async function buildSync(box) {
   if (!s.sources || typeof s.sources !== 'object') s.sources = {};
   for (const k of SYNC_CATS.map(([c]) => c)) if (typeof s.sources[k] !== 'string' || (s.sources[k] && !known(s.sources[k]))) s.sources[k] = '';
   const rebuild = () => buildSync(box);
+  const modePanel = panel('Mode',
+    selCtl('How the settings are shared', 'instanceSync.mode',
+      [['shared', tr('Shared: all joined instances use the same settings')], ['main', tr('Main instance: one instance hands its settings out')]], rebuild,
+      'Switching changes no files. Your settings stay as they are until the next sync.'));
+  if (s.mode !== 'main') { box.replaceChildren(modePanel, ...sharedSyncPanels(all, rebuild)); return; }
   const label = (i) => `${i.name} · ${i.mc_version} · ${LOADER_NAMES[i.loader] || i.loader}`;
 
   const sourceOpts = [['', tr('None (sync is off)')], ...all.map((i) => [i.id, label(i)])];
   const takeAll = el('button', { className: 'm-btn', textContent: 'Take everything from the source', disabled: !s.source,
     onclick: () => { setCfg('instanceSync.categories', [...SYNC_EVERYTHING]); setCfg('instanceSync.sources', {}); rebuild(); } });
-  const panels = [panel('Source instance',
+  const panels = [modePanel, panel('Source instance',
     selCtl('Take settings from', 'instanceSync.source', sourceOpts, rebuild,
       'This instance is the template. Its settings are copied into the other instances.'),
     ctl('Everything from one instance', takeAll, 'Turns on all categories and removes the sources chosen per category.'))];
@@ -768,9 +773,56 @@ async function buildSync(box) {
   box.replaceChildren(...panels);
 }
 
+// ---------- instance sync: shared (no source, like Modrinth) ----------
+// Every instance that takes part gets the shared settings when it starts and writes its changes back
+// when its game ends. Taking part is switched on here or in the options of an instance.
+function sharedSyncPanels(all, rebuild) {
+  const s = S.data.instanceSync;
+  const joined = s.joined || [];
+  const catBox = el('div', { className: 'ctl' },
+    el('div', { className: 'l' }, el('span', { textContent: 'Sync these' }),
+      el('small', { textContent: 'Controls, video and sound are synced line by line, so the rest of each options file stays. Mods and worlds are not synced.' })),
+    checkGroup('instanceSync.categories', SYNC_CATS.filter(([k]) => k !== 'options').map(([k, l]) => [k, tr(l)]), rebuild));
+  const joinBox = el('div', { className: 'sync-list' }, ...all.map((i) => el('label', { className: 'check' },
+    el('input', { type: 'checkbox', checked: joined.includes(i.id), onchange: (e) => {
+      const cur = (S.data.instanceSync.joined || []).filter((x) => x !== i.id);
+      if (e.target.checked) cur.push(i.id);
+      setCfg('instanceSync.joined', cur);
+      rebuild();
+    } }),
+    el('span', { textContent: i.name }))));
+  const takers = joined.filter((id) => all.some((i) => i.id === id)).length;
+  const nowBtn = el('button', { className: 'm-btn', textContent: 'Sync now', disabled: !takers || !s.categories.length,
+    onclick: () => syncAllNow(all, nowBtn) });
+  return [
+    panel('What is synced', catBox,
+      el('div', { className: 'note', textContent: 'Server lists are replaced, not merged: the list of the last instance that ended a game is used.' })),
+    panel('Which instances take part', joinBox,
+      el('div', { className: 'note', textContent: 'Taking part is switched on here or in the options of an instance. It applies at the next start.' })),
+    panel('When it is synced',
+      el('div', { className: 'note', textContent: 'On start every instance that takes part gets the shared settings. When its game ends it writes its changes back, so the last instance that ends a game wins. Replaced files are kept in a snapshot, so you can undo a sync in the options of the instance.' }),
+      ctl('Right now', nowBtn, 'Shows what would change in every instance first. Skips instances whose game is running.')),
+  ];
+}
+
+// A new instance takes part right away and takes over the shared settings.
+async function joinNewInstance(inst) {
+  const s = S.data.instanceSync;
+  if (!(s.categories || []).length) return;
+  if (!(s.joined || []).includes(inst.id)) setCfg('instanceSync.joined', [...(s.joined || []), inst.id]);
+  await flushSettings();
+  try {
+    const r = await invoke('sync_instance', { id: inst.id });
+    if (r) toast(t('Copied {0} files from {1} into {2}', [r.files, r.from, inst.name]));
+  } catch (e) { setStatus(String(e), true); }
+}
+
 async function syncAllNow(all, btn) {
   const src = all.find((i) => i.id === S.data.instanceSync.source);
-  const targets = all.filter((i) => i.id !== (src && src.id));
+  const shared = S.data.instanceSync.mode !== 'main';
+  const targets = shared
+    ? all.filter((i) => (S.data.instanceSync.joined || []).includes(i.id))
+    : all.filter((i) => i.id !== (src && src.id));
   await flushSettings();
   btn.disabled = true;
   setStatus('Looking at the files…');
@@ -798,7 +850,9 @@ async function syncAllNow(all, btn) {
 // Called right after an instance was created. Asks or copies on its own, depending on the setting.
 async function offerInstanceSync(inst) {
   const s = S.data.instanceSync;
-  if (!inst || !s || s.onCreate === 'never' || !(s.categories || []).length || !syncHasSource(s)) return;
+  if (!inst || !s) return;
+  if (s.mode !== 'main') { await joinNewInstance(inst); return; }
+  if (s.onCreate === 'never' || !(s.categories || []).length || !syncHasSource(s)) return;
   let p;
   try { p = await invoke('sync_preview', { id: inst.id, reverse: false }); } catch (e) { return; }
   if (!p.pending) return; // not part of the sync, or already the same

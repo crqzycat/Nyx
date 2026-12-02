@@ -312,6 +312,25 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Copies a folder with everything in it (not the `session.lock` of a world).
+fn copy_dir_all(src: &Path, dst: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(src).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_name() == "session.lock" {
+            continue;
+        }
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        let to = dst.join(entry.file_name());
+        if kind.is_dir() {
+            copy_dir_all(&entry.path(), &to)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), &to).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 fn new_id() -> String {
     let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     format!("s{n:x}")
@@ -1636,6 +1655,198 @@ impl Servers {
         let motd = format!("{} - hosted with Nyx", meta.name);
         self.set_properties(id, vec![("server-port".into(), port.to_string()), ("motd".into(), motd)])?;
         Ok(())
+    }
+
+    // ----- server from an existing instance -----
+
+    /// Creates a server from an instance of the launcher: same Minecraft version and loader, the mods a server can run,
+    /// the config folders and, if wanted, one of its worlds (it becomes the world of the server).
+    /// The result has `skippedMods`: the mods that were left out because they only work on the client.
+    pub async fn create_from_instance(
+        self: &Arc<Self>,
+        name: &str,
+        game_dir: PathBuf,
+        software: &str,
+        mc_version: &str,
+        memory_mb: u32,
+        world: Option<String>,
+    ) -> Result<Value, String> {
+        let name = clean_name(name)?;
+        if !["fabric", "forge", "neoforge", "vanilla"].contains(&software) {
+            return Err("This mod loader does not work on Nyx servers. Use an instance with Fabric, Forge, NeoForge or Vanilla.".into());
+        }
+        if !is_release(mc_version) {
+            return Err("Only instances with a Minecraft release version can become a server".into());
+        }
+        if !(512..=65536).contains(&memory_mb) {
+            return Err("The memory must be between 512 MB and 64 GB".into());
+        }
+        let world = world.filter(|w| !w.is_empty());
+        if let Some(w) = &world {
+            if w.contains('/') || w.contains('\\') || w.contains('\0') || w == "." || w == ".." {
+                return Err("Unknown world".into());
+            }
+            if !game_dir.join("saves").join(w).join("level.dat").is_file() {
+                return Err("This world was not found in the instance".into());
+            }
+        }
+        let id = new_id();
+        self.begin(&id, "installing")?;
+        let result = self.build_from_instance(&id, &name, &game_dir, software, mc_version, memory_mb, world).await;
+        self.clear(&id);
+        match result {
+            Ok(skipped) => {
+                self.emit_status(&id, json!({}));
+                let mut v = self.get(&id)?;
+                if let Value::Object(m) = &mut v {
+                    m.insert("skippedMods".into(), json!(skipped));
+                }
+                Ok(v)
+            }
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(self.dir(&id));
+                Err(e)
+            }
+        }
+    }
+
+    async fn build_from_instance(
+        self: &Arc<Self>,
+        id: &str,
+        name: &str,
+        game_dir: &Path,
+        software: &str,
+        mc_version: &str,
+        memory_mb: u32,
+        world: Option<String>,
+    ) -> Result<Vec<String>, String> {
+        let data = self.dir(id).join("data");
+        std::fs::create_dir_all(&data).map_err(|e| e.to_string())?;
+        let mut meta = Meta {
+            id: id.to_string(),
+            name: name.to_string(),
+            software: software.to_string(),
+            mc_version: mc_version.to_string(),
+            build: String::new(),
+            memory_mb,
+            java_path: String::new(),
+            extra_args: String::new(),
+            java_major: 0,
+            created: now(),
+            last_started: 0,
+            backup: BackupCfg::default(),
+        };
+        self.install_jar(&mut meta, None).await?;
+        self.save(&meta)?;
+
+        let modded = software != "vanilla";
+        let mut skipped: Vec<String> = Vec::new();
+        let mods_src = game_dir.join("mods");
+        if modded && mods_src.is_dir() {
+            let src = mods_src.clone();
+            let found = tokio::task::spawn_blocking(move || -> Result<Vec<(String, String)>, String> {
+                let mut out = Vec::new();
+                for entry in std::fs::read_dir(&src).map_err(|e| e.to_string())? {
+                    let entry = entry.map_err(|e| e.to_string())?;
+                    let fname = entry.file_name().to_string_lossy().into_owned();
+                    // disabled mods (.jar.disabled) and sub folders stay behind
+                    if !fname.to_lowercase().ends_with(".jar") || !entry.path().is_file() {
+                        continue;
+                    }
+                    let bytes = std::fs::read(entry.path()).map_err(|e| e.to_string())?;
+                    let mut h = Sha1::new();
+                    h.update(&bytes);
+                    out.push((fname, hex(&h.finalize())));
+                }
+                Ok(out)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+
+            // mods that Modrinth lists as client only would stop the server from starting; without an answer all are copied
+            let hashes: Vec<String> = found.iter().map(|f| f.1.clone()).collect();
+            let client_only = self.client_only_hashes(&hashes).await.unwrap_or_default();
+            let total = found.len() as u64;
+            let dst = data.join("mods");
+            std::fs::create_dir_all(&dst).map_err(|e| e.to_string())?;
+            for (i, (fname, sha)) in found.iter().enumerate() {
+                if client_only.contains(sha) {
+                    skipped.push(fname.clone());
+                    continue;
+                }
+                tokio::fs::copy(mods_src.join(fname), dst.join(fname)).await.map_err(|e| e.to_string())?;
+                let n = i as u64 + 1;
+                self.progress(id, n, total, &format!("Mods {n} / {total}"));
+            }
+        }
+
+        self.progress(id, 0, 0, "Copying files");
+        let (from, to) = (game_dir.to_path_buf(), data.clone());
+        tokio::task::spawn_blocking(move || -> Result<(), String> {
+            if modded {
+                for sub in ["config", "defaultconfigs", "kubejs", "scripts"] {
+                    let dir = from.join(sub);
+                    if dir.is_dir() {
+                        copy_dir_all(&dir, &to.join(sub))?;
+                    }
+                }
+            }
+            if let Some(w) = world {
+                copy_dir_all(&from.join("saves").join(&w), &to.join("world"))?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        let port = self.free_port();
+        let motd = format!("{} - hosted with Nyx", meta.name);
+        self.set_properties(id, vec![("server-port".into(), port.to_string()), ("motd".into(), motd)])?;
+        Ok(skipped)
+    }
+
+    /// The sha1 hashes of those mods that Modrinth lists as unsupported on servers.
+    async fn client_only_hashes(&self, hashes: &[String]) -> Result<HashSet<String>, String> {
+        if hashes.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let body = serde_json::to_vec(&json!({ "hashes": hashes, "algorithm": "sha1" })).map_err(|e| e.to_string())?;
+        let r = self
+            .client
+            .post("https://api.modrinth.com/v2/version_files")
+            .header("User-Agent", UA)
+            .header("Content-Type", "application/json")
+            .body(body)
+            .send()
+            .await
+            .map_err(net_err)?;
+        if !r.status().is_success() {
+            return Err(format!("Modrinth answered with HTTP {}", r.status().as_u16()));
+        }
+        let map: Value = serde_json::from_slice(&r.bytes().await.map_err(net_err)?).map_err(|e| e.to_string())?;
+        let mut by_project: HashMap<String, Vec<String>> = HashMap::new();
+        if let Some(o) = map.as_object() {
+            for (hash, v) in o {
+                let p = s(v, "project_id");
+                if !p.is_empty() {
+                    by_project.entry(p).or_default().push(hash.clone());
+                }
+            }
+        }
+        let ids: Vec<String> = by_project.keys().cloned().collect();
+        let mut out = HashSet::new();
+        for chunk in ids.chunks(100) {
+            let url = format!("https://api.modrinth.com/v2/projects?ids={}", urlenc(&serde_json::to_string(chunk).unwrap_or_default()));
+            let list = self.get_json(&url).await?;
+            for p in list.as_array().cloned().unwrap_or_default() {
+                if p["server_side"].as_str() == Some("unsupported") {
+                    if let Some(hs) = by_project.get(&s(&p, "id")) {
+                        out.extend(hs.iter().cloned());
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// Another Minecraft version of the same software (worlds and settings stay). Going back to an older version can damage worlds.

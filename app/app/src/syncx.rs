@@ -904,6 +904,34 @@ pub fn reverse(doc: &Value) -> bool {
     doc["instanceSync"]["reverse"].as_bool().unwrap_or(false)
 }
 
+/// The shared sync (Modrinth style, no source) is the default. `mode` = "main" switches to the old source model.
+pub fn shared(doc: &Value) -> bool {
+    doc["instanceSync"]["mode"].as_str() != Some("main")
+}
+
+/// Whether the instance takes part in the shared sync (switched on in its options or in Settings).
+pub fn joined(doc: &Value, id: &str) -> bool {
+    doc["instanceSync"]["joined"].as_array().is_some_and(|a| a.iter().any(|v| v.as_str() == Some(id)))
+}
+
+/// The categories of the shared sync. `options` is replaced by its three line-wise parts, so an
+/// options.txt is never overwritten as a whole. Mod settings stay out for modpack instances.
+pub fn shared_categories(doc: &Value, is_modpack: bool) -> Vec<String> {
+    let Some(chosen) = doc["instanceSync"]["categories"].as_array() else { return Vec::new() };
+    let has = |k: &str| {
+        chosen.iter().any(|c| c.as_str() == Some(k))
+            || (k.starts_with("options_") && chosen.iter().any(|c| c.as_str() == Some("options")))
+    };
+    let mut out = Vec::new();
+    for k in SYNC_CATEGORIES {
+        if *k == "options" || (is_modpack && *k == "config") || !has(*k) {
+            continue;
+        }
+        out.push(k.to_string());
+    }
+    out
+}
+
 /// Server list: add the missing servers (default) or replace the list.
 pub fn merge_servers_setting(doc: &Value) -> bool {
     doc["instanceSync"]["serverList"].as_str() != Some("replace")
@@ -1180,6 +1208,15 @@ mod tests {
         d["instanceSync"]["targets"]["group"] = json!("");
         d["instanceSync"]["targets"]["mode"] = json!("group");
         assert!(!is_target(&d, "a"), "an empty group matches nothing");
+    }
+
+    #[test]
+    fn shared_categories_expand_options_and_skip_config_for_modpacks() {
+        let d = json!({ "instanceSync": { "categories": ["options", "servers", "config"] } });
+        assert_eq!(shared_categories(&d, false), cats(&["options_keys", "options_video", "options_sound", "servers", "config"]));
+        assert_eq!(shared_categories(&d, true), cats(&["options_keys", "options_video", "options_sound", "servers"]));
+        assert!(shared(&json!({})) && !shared(&json!({ "instanceSync": { "mode": "main" } })));
+        assert!(joined(&json!({ "instanceSync": { "joined": ["a"] } }), "a") && !joined(&json!({}), "a"));
     }
 
     #[test]

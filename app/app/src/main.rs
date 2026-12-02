@@ -201,7 +201,14 @@ async fn create_instance(
             return Err(format!("{} does not support Minecraft {mc_version}", loader.label()));
         }
     }
-    Instance::create(&state.dirs, name.trim(), &mc_version, loader).await.map_err(err)
+    let inst = Instance::create(&state.dirs, name.trim(), &mc_version, loader).await.map_err(err)?;
+    if Settings::load(&state.dirs).await.nyx_mod_auto_add {
+        // a failure here must not block the new instance; the settings page can add the mod later
+        if let Err(e) = nyx_core::nyx_mod::install_into(&state.client, &state.dirs, &inst).await {
+            eprintln!("Nyx-Mod could not be added to {}: {e:#}", inst.name);
+        }
+    }
+    Ok(inst)
 }
 
 #[tauri::command]
@@ -733,7 +740,7 @@ fn import_opts(merge_servers: bool) -> syncx::Opts {
 }
 
 fn sync_opts(doc: &serde_json::Value) -> syncx::Opts {
-    import_opts(syncx::merge_servers_setting(doc))
+    import_opts(syncx::merge_servers_setting(doc) && !syncx::shared(doc))
 }
 
 /// What a copy did, for the toast: the files, their size and whether it can be undone.
@@ -834,6 +841,44 @@ async fn import_from_external(
     Ok(applied_json(&done))
 }
 
+/// The shared store of the shared sync: a folder next to settings.json. Set once at start-up.
+static SYNC_STORE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+fn sync_store() -> Result<std::path::PathBuf, String> {
+    SYNC_STORE.get().cloned().ok_or_else(|| "the sync folder is not ready yet".to_string())
+}
+
+/// The shared sync (no source). Taking in copies the shared settings from the store into the instance;
+/// handing back (when its game ends) copies the instance's settings into the store, so the last instance
+/// that ends a game wins. Empty when the instance does not take part or nothing is shared.
+async fn shared_groups(state: &AppState, doc: &serde_json::Value, id: &str, reverse: bool) -> Result<Vec<SyncGroup>, String> {
+    if !syncx::joined(doc, id) {
+        return Ok(Vec::new());
+    }
+    let me = Instance::load(&state.dirs, id).await.map_err(err)?;
+    let is_modpack = serde_json::to_value(&me).map(|v| !v["modpack"].is_null()).unwrap_or(false);
+    let categories = syncx::shared_categories(doc, is_modpack);
+    if categories.is_empty() {
+        return Ok(Vec::new());
+    }
+    let my_dir = me.game_dir(&state.dirs);
+    let store = sync_store()?;
+    if reverse {
+        return Ok(vec![SyncGroup {
+            to_id: String::new(),
+            to_dir: store,
+            to_name: "Gemeinsam".into(),
+            jobs: vec![syncx::Job { from: my_dir, categories, label: me.name.clone() }],
+        }]);
+    }
+    Ok(vec![SyncGroup {
+        to_id: id.to_string(),
+        to_dir: my_dir,
+        to_name: me.name.clone(),
+        jobs: vec![syncx::Job { from: store, categories, label: "Gemeinsam".into() }],
+    }])
+}
+
 /// Where the synced settings go: one folder and what is copied into it from which instances.
 #[derive(Clone)]
 struct SyncGroup {
@@ -849,6 +894,9 @@ struct SyncGroup {
 /// Empty when syncing is off, `id` is not part of it (never sync, other group or tag), a source is gone
 /// or its game is running. Modpack instances never get the mod settings (they ship their own).
 async fn sync_groups(state: &AppState, doc: &serde_json::Value, id: &str, reverse: bool) -> Result<Vec<SyncGroup>, String> {
+    if syncx::shared(doc) {
+        return shared_groups(state, doc, id, reverse).await;
+    }
     if !syncx::is_target(doc, id) {
         return Ok(Vec::new());
     }
@@ -919,7 +967,9 @@ async fn run_sync(
     for g in groups {
         from.extend(g.jobs.iter().map(|j| j.label.clone()));
         to.push(g.to_name.clone());
-        to_ids.push(g.to_id.clone());
+        if !g.to_id.is_empty() {
+            to_ids.push(g.to_id.clone());
+        }
         let opts = opts.clone();
         let done = tauri::async_runtime::spawn_blocking(move || syncx::apply_jobs(&g.to_dir, &g.jobs, &opts))
             .await
@@ -937,11 +987,13 @@ async fn run_sync(
 /// The game of `id` just ended: Settings > Instance sync > "When the game ends".
 /// `ask` tells the window to show a preview, `auto` syncs right away. Never fails the caller.
 async fn sync_after_exit(state: &AppState, app: &AppHandle, doc: &serde_json::Value, id: &str) {
-    let mode = syncx::after_exit(doc);
+    // the shared sync writes the settings back as soon as a game ends
+    let shared = syncx::shared(doc);
+    let mode = if shared { "auto" } else { syncx::after_exit(doc) };
     if mode == "off" {
         return;
     }
-    let reverse = syncx::reverse(doc);
+    let reverse = shared || syncx::reverse(doc);
     let groups = match sync_groups(state, doc, id, reverse).await {
         Ok(g) if !g.is_empty() => g,
         _ => return,
@@ -1308,6 +1360,142 @@ async fn discover_search(
         .map_err(err)
 }
 
+/// Facet groups from the page: only plain tokens like `categories:fabric` or `client_side:required` get through.
+fn clean_facets(groups: Vec<Vec<String>>) -> Result<Vec<Vec<String>>, String> {
+    let ok = |s: &str| {
+        !s.is_empty() && s.len() <= 64 && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-:+!=".contains(c))
+    };
+    let mut out = Vec::new();
+    for g in groups.into_iter().take(40) {
+        let g: Vec<String> = g.into_iter().take(40).collect();
+        if g.is_empty() {
+            continue;
+        }
+        if !g.iter().all(|s| ok(s)) {
+            return Err("invalid filter".into());
+        }
+        out.push(g);
+    }
+    Ok(out)
+}
+
+/// One Modrinth search with free facets, sort order and page size (like the filters on the website).
+async fn modrinth_search_raw(
+    client: &reqwest::Client,
+    project_type: &str,
+    query: &str,
+    mut facets: Vec<Vec<String>>,
+    sort: Option<&str>,
+    offset: u32,
+    limit: u32,
+) -> Result<serde_json::Value, String> {
+    facets.insert(0, vec![format!("project_type:{project_type}")]);
+    let index = match sort {
+        Some(s @ ("relevance" | "downloads" | "follows" | "newest" | "updated")) => s,
+        _ => "relevance",
+    };
+    let resp = client
+        .get("https://api.modrinth.com/v2/search")
+        .query(&[
+            ("query", query.to_string()),
+            ("facets", serde_json::to_string(&facets).map_err(err)?),
+            ("index", index.to_string()),
+            ("offset", offset.min(9900).to_string()),
+            ("limit", limit.clamp(5, 100).to_string()),
+        ])
+        .send()
+        .await
+        .map_err(err)?;
+    if !resp.status().is_success() {
+        return Err(format!("Modrinth answered with {}", resp.status()));
+    }
+    let body = resp.bytes().await.map_err(err)?;
+    serde_json::from_slice(&body).map_err(err)
+}
+
+/// Discover page: search with the Modrinth filters (categories, loaders, environment, version, open source).
+#[tauri::command]
+async fn discover_search_ex(
+    state: State<'_, AppState>,
+    project_type: String,
+    query: String,
+    facets: Vec<Vec<String>>,
+    sort: Option<String>,
+    offset: u32,
+    limit: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    const TYPES: [&str; 5] = ["mod", "modpack", "resourcepack", "shader", "datapack"];
+    if !TYPES.contains(&project_type.as_str()) {
+        return Err("unknown project type".into());
+    }
+    let facets = clean_facets(facets)?;
+    modrinth_search_raw(&state.client, &project_type, &query, facets, sort.as_deref(), offset, limit.unwrap_or(20)).await
+}
+
+/// "Add content" of an instance: the game version and loader of the instance are always applied, the rest comes from the filters.
+#[tauri::command]
+async fn search_mods_ex(
+    state: State<'_, AppState>,
+    id: String,
+    kind: Kind,
+    query: String,
+    facets: Vec<Vec<String>>,
+    sort: Option<String>,
+    offset: u32,
+    limit: Option<u32>,
+) -> Result<serde_json::Value, String> {
+    let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
+    if kind == Kind::Mod && instance.loader == Loader::Vanilla {
+        return Err("Mods need a mod loader. Create an instance with Fabric, Quilt, Forge or NeoForge.".into());
+    }
+    let mut all = clean_facets(facets)?;
+    all.push(vec![format!("versions:{}", instance.mc_version)]);
+    let loaders: Option<Vec<String>> = kind.loaders(instance.loader).map(|l| l.iter().map(|s| s.to_string()).collect());
+    if let Some(l) = loaders.filter(|l| !l.is_empty()) {
+        all.push(l.into_iter().map(|x| format!("categories:{x}")).collect());
+    }
+    let project_type = kind.project_type().to_string();
+    modrinth_search_raw(&state.client, &project_type, &query, all, sort.as_deref(), offset, limit.unwrap_or(20)).await
+}
+
+/// Categories, loaders and game versions of Modrinth, for the filter panel.
+#[tauri::command]
+async fn modrinth_tags(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    async fn get(client: &reqwest::Client, what: &str) -> Result<serde_json::Value, String> {
+        let resp = client.get(format!("https://api.modrinth.com/v2/tag/{what}")).send().await.map_err(err)?;
+        if !resp.status().is_success() {
+            return Err(format!("Modrinth answered with {}", resp.status()));
+        }
+        let body = resp.bytes().await.map_err(err)?;
+        serde_json::from_slice(&body).map_err(err)
+    }
+    let (cats, loaders, versions) = tokio::try_join!(
+        get(&state.client, "category"),
+        get(&state.client, "loader"),
+        get(&state.client, "game_version"),
+    )?;
+    let slim = |v: &serde_json::Value, keys: &[&str]| -> Vec<serde_json::Value> {
+        v.as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|x| {
+                        let mut o = serde_json::Map::new();
+                        for k in keys {
+                            o.insert((*k).to_string(), x[*k].clone());
+                        }
+                        serde_json::Value::Object(o)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    Ok(json!({
+        "categories": slim(&cats, &["name", "project_type", "header"]),
+        "loaders": slim(&loaders, &["name", "supported_project_types"]),
+        "game_versions": slim(&versions, &["version", "version_type"]),
+    }))
+}
+
 /// First of these keys that holds a text (the data of the pack comes from `nyx-core`, so the names are looked up).
 fn text_of(v: &serde_json::Value, keys: &[&str]) -> Option<String> {
     keys.iter().find_map(|k| v[*k].as_str().filter(|s| !s.is_empty()).map(String::from))
@@ -1464,7 +1652,7 @@ async fn play(
         }
         // Settings > Instance sync: take over options, server list ... of the source instance before every start.
         // A failure never keeps the game from starting.
-        if syncx::before_launch(&doc) {
+        if syncx::shared(&doc) || syncx::before_launch(&doc) {
             if let Err(e) = run_sync(&state, &doc, &id, false).await {
                 eprintln!("instance sync: {e}");
             }
@@ -2001,6 +2189,71 @@ fn cape_rename(ui: State<'_, UiState>, id: String, name: String) -> Result<serde
     ui_settings::cape_rename(&ui.paths, &id, &name)
 }
 
+/// The active Microsoft account with a valid Minecraft token (refreshes it when needed).
+async fn nyx_account(state: &AppState) -> Result<nyx_core::auth::Account, String> {
+    let cid = client_id(&state.dirs).await.ok();
+    match accounts::resolve(&state.client, &state.dirs, cid.as_deref()).await.map_err(err)? {
+        Identity::Online(account) => Ok(account),
+        Identity::Offline(_) => Err("Uploading a cape needs a Microsoft account".into()),
+    }
+}
+
+/// Uploads one of the custom capes as your cape for the Nyx mod.
+#[tauri::command]
+async fn cape_upload_nyx(state: State<'_, AppState>, ui: State<'_, UiState>, id: String) -> Result<(), String> {
+    let png = ui_settings::cape_bytes(&ui.paths, &id)?;
+    let account = nyx_account(&state).await?;
+    nyx_core::nyx_capes::upload(&state.client, &account, &png).await.map_err(err)
+}
+
+/// Removes your cape from the Nyx cape server.
+#[tauri::command]
+async fn cape_remove_nyx(state: State<'_, AppState>) -> Result<(), String> {
+    let account = nyx_account(&state).await?;
+    nyx_core::nyx_capes::remove(&state.client, &account).await.map_err(err)
+}
+
+/// Nyx-Mod status for the question after a launcher update and for the settings page.
+#[tauri::command]
+async fn nyx_mod_status(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let settings = Settings::load(&state.dirs).await;
+    let version = nyx_core::nyx_mod::bundled_version();
+    Ok(json!({
+        "version": version,
+        "auto": settings.nyx_mod_auto_add,
+        "ask": settings.nyx_mod_seen != version,
+    }))
+}
+
+/// Answer to the question after an update. The question is not asked again for this version.
+/// `add` puts Nyx-Mod into all Fabric instances now.
+#[tauri::command]
+async fn nyx_mod_answer(state: State<'_, AppState>, add: bool) -> Result<serde_json::Value, String> {
+    let mut settings = Settings::load(&state.dirs).await;
+    settings.nyx_mod_seen = nyx_core::nyx_mod::bundled_version();
+    settings.save(&state.dirs).await.map_err(err)?;
+    if !add {
+        return Ok(json!({ "added": [], "skipped": [], "failed": [] }));
+    }
+    let report = nyx_core::nyx_mod::add_to_all(&state.client, &state.dirs).await.map_err(err)?;
+    Ok(json!(report))
+}
+
+/// Switches the automatic adding for new Fabric instances on or off.
+#[tauri::command]
+async fn nyx_mod_set_auto(state: State<'_, AppState>, enabled: bool) -> Result<(), String> {
+    let mut settings = Settings::load(&state.dirs).await;
+    settings.nyx_mod_auto_add = enabled;
+    settings.save(&state.dirs).await.map_err(err)
+}
+
+/// Settings button: puts Nyx-Mod into all Fabric instances now.
+#[tauri::command]
+async fn nyx_mod_add_all(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let report = nyx_core::nyx_mod::add_to_all(&state.client, &state.dirs).await.map_err(err)?;
+    Ok(json!(report))
+}
+
 /// Saves a custom cape as a PNG file, for mods that load their own capes.
 #[tauri::command]
 fn cape_export(ui: State<'_, UiState>, id: String, path: String) -> Result<(), String> {
@@ -2054,6 +2307,37 @@ async fn server_modpack_search(srv: Srv<'_>, query: String, offset: u32) -> Resu
 async fn server_create_modpack(srv: Srv<'_>, project_id: String, name: String, memory_mb: u32) -> Result<serde_json::Value, String> {
     let srv = srv.inner().clone();
     srv.create_from_modpack(&name, &project_id, memory_mb).await
+}
+
+/// Creates a server from an instance of the launcher (its mods and config, optionally one of its worlds).
+#[tauri::command]
+async fn server_create_from_instance(
+    state: State<'_, AppState>,
+    srv: Srv<'_>,
+    instance_id: String,
+    name: String,
+    memory_mb: u32,
+    world: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if state.active.lock().await.contains(&instance_id) {
+        return Err("Stop the instance first, its files are in use".into());
+    }
+    let instance = Instance::load(&state.dirs, &instance_id).await.map_err(err)?;
+    let label = instance.loader.label().to_lowercase();
+    let software = if label.contains("neoforge") {
+        "neoforge"
+    } else if label.contains("forge") {
+        "forge"
+    } else if label.contains("fabric") {
+        "fabric"
+    } else if label.contains("quilt") {
+        return Err("Quilt does not work on Nyx servers. Use an instance with Fabric, Forge or NeoForge.".into());
+    } else {
+        "vanilla"
+    };
+    let game_dir = instance.game_dir(&state.dirs);
+    let srv = srv.inner().clone();
+    srv.create_from_instance(&name, game_dir, software, &instance.mc_version, memory_mb, world).await
 }
 
 #[tauri::command]
@@ -2224,6 +2508,7 @@ fn main() {
         .manage(state)
         .setup(|app| {
             let root = app.path().app_config_dir().map_err(|e| e.to_string())?;
+            let _ = SYNC_STORE.set(root.join("sync-store"));
             app.manage(UiState { paths: ui_settings::Paths::new(root), write_lock: std::sync::Mutex::new(()) });
             // local servers live in the local (not the roaming) app data folder: worlds can get big
             let servers_root = app.path().app_local_data_dir().map_err(|e| e.to_string())?;
@@ -2254,6 +2539,9 @@ fn main() {
             remove_account,
             login,
             discover_search,
+            discover_search_ex,
+            search_mods_ex,
+            modrinth_tags,
             get_skin,
             detect_launchers,
             import_external,
@@ -2358,6 +2646,12 @@ fn main() {
             cape_remove,
             cape_rename,
             cape_export,
+            cape_upload_nyx,
+            cape_remove_nyx,
+            nyx_mod_status,
+            nyx_mod_answer,
+            nyx_mod_set_auto,
+            nyx_mod_add_all,
             server_software,
             server_versions,
             server_list,
@@ -2365,6 +2659,7 @@ fn main() {
             server_create,
             server_modpack_search,
             server_create_modpack,
+            server_create_from_instance,
             server_change_version,
             server_update,
             server_delete,
