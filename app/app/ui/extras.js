@@ -536,12 +536,30 @@ async function updateSyncOptions() {
   const i = M.inst;
   if (!i) return;
   const cb = $('#oNeverSync');
-  cb.checked = ((S.data.instanceSync && S.data.instanceSync.never) || []).includes(i.id);
-  cb.onchange = () => {
-    const cur = (S.data.instanceSync.never || []).filter((x) => x !== i.id);
-    if (cb.checked) cur.push(i.id);
-    setCfg('instanceSync.never', cur);
-  };
+  const shared = S.data.instanceSync.mode !== 'main';
+  $('#oNeverSyncLabel').textContent = tr(shared ? 'Take part in the instance sync' : 'Never sync this instance');
+  $('#oNeverSyncNote').textContent = tr(shared
+    ? 'An instance that takes part gets the shared settings when it starts and writes its changes back when the game ends. Undo is in the options of the instance.'
+    : 'An instance that is switched off is not changed by the sync in Settings and does not hand its settings to others.');
+  if (shared) {
+    cb.checked = (S.data.instanceSync.joined || []).includes(i.id);
+    cb.onchange = async () => {
+      const cur = (S.data.instanceSync.joined || []).filter((x) => x !== i.id);
+      if (cb.checked) cur.push(i.id);
+      setCfg('instanceSync.joined', cur);
+      if (!cb.checked) return;
+      // taking part right away: the shared settings come in, with undo
+      await flushSettings();
+      try { const r = await invoke('sync_instance', { id: i.id }); if (r) showSyncResult(r); } catch (e) { setStatus(String(e), true); }
+    };
+  } else {
+    cb.checked = ((S.data.instanceSync && S.data.instanceSync.never) || []).includes(i.id);
+    cb.onchange = () => {
+      const cur = (S.data.instanceSync.never || []).filter((x) => x !== i.id);
+      if (cb.checked) cur.push(i.id);
+      setCfg('instanceSync.never', cur);
+    };
+  }
   let snaps = [];
   try { snaps = await invoke('sync_snapshots', { id: i.id }); } catch (e) { /* nothing to undo */ }
   if (!M.inst || M.inst.id !== i.id) return;

@@ -32,7 +32,8 @@ const DEFAULT_SETTINGS = {
   inGame: { menuTheme: true, colors: { bg: '#0d0b14', accent: '#8b5cf6' } },
   favorites: { items: [], onCreate: 'ask' },
   instanceSync: {
-    source: '', sources: {}, categories: ['options', 'servers'],
+    schema: 1, mode: 'shared', joined: [],
+    source: '', sources: {}, categories: ['options_keys', 'options_video', 'options_sound', 'servers', 'resourcepacks'],
     targets: { mode: 'all', ids: [], group: '', tag: '' }, never: [],
     onCreate: 'ask', beforeLaunch: false, afterExit: 'off', reverse: false, serverList: 'merge',
   },

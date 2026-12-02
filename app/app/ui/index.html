@@ -55,15 +55,17 @@
       <div class="m-toolbar">
         <input id="dSearch" placeholder="Search Modrinth…">
         <select id="dVersion"><option value="">Any version</option></select>
-        <select id="dSort">
+        <select id="dSort" title="Sort by">
           <option value="relevance">Relevance</option><option value="downloads">Downloads</option>
           <option value="follows">Follows</option><option value="newest">Newest</option><option value="updated">Recently updated</option>
         </select>
-        <select id="dLoader">
-          <option value="">Any loader</option><option value="fabric">Fabric</option><option value="quilt">Quilt</option>
-          <option value="forge">Forge</option><option value="neoforge">NeoForge</option>
+        <select id="dLimit" title="Results per page">
+          <option value="10">10 per page</option><option value="20" selected>20 per page</option>
+          <option value="50">50 per page</option><option value="100">100 per page</option>
         </select>
+        <button class="m-btn" id="dFilterBtn">Filters</button>
       </div>
+      <div class="mr-filters" id="dFilters" hidden></div>
       <div class="list" id="dResults"></div>
       <div class="pager" id="dPager"></div>
     </section>
@@ -146,6 +148,13 @@
           <div class="note" id="clientState"></div>
           <label>Azure client ID <input id="clientId" type="password" autocomplete="off" spellcheck="false" placeholder="Paste a client ID"></label>
           <div class="o-icon-btns"><button id="saveClientId">Save ID</button><button id="resetClientId">Use Nyx default</button></div>
+        </div>
+        <div class="panel" data-k="Nyx-Mod">
+          <h3>Nyx-Mod</h3>
+          <div class="note">The companion mod for Nyx capes. It works in Fabric instances with Minecraft 26.3.</div>
+          <div class="note" id="nyxModState"></div>
+          <label><input type="checkbox" id="gNyxAuto"> Add Nyx-Mod to every new Fabric instance</label>
+          <div><button id="gNyxAddAll">Add to all Fabric instances now</button></div>
         </div>
         <button class="primary" id="gSave">Save</button>
       </div>
@@ -369,8 +378,8 @@
           </div>
           <div class="panel">
             <h3>Instance sync</h3>
-            <label class="check"><input type="checkbox" id="oNeverSync"><span>Never sync this instance</span></label>
-            <div class="note">An instance that is switched off is not changed by the sync in Settings and does not hand its settings to others.</div>
+            <label class="check"><input type="checkbox" id="oNeverSync"><span id="oNeverSyncLabel">Never sync this instance</span></label>
+            <div class="note" id="oNeverSyncNote">An instance that is switched off is not changed by the sync in Settings and does not hand its settings to others.</div>
             <div class="o-icon-btns"><button id="oUndoSync">Undo last sync</button></div>
             <div class="note" id="oUndoInfo"></div>
           </div>
@@ -403,12 +412,29 @@
 <dialog id="srvPackDialog" class="wide xl">
   <div class="dbody">
     <div class="m-adhead"><h3>Create a server from a modpack</h3><button class="m-icon-btn" id="srvPackClose" title="Close">&#10005;</button></div>
+    <button type="button" class="m-btn" id="srvPackUseInst">Use one of your instances instead</button>
     <input id="srvPackSearch" placeholder="Search Modrinth modpacks…">
     <label>Memory <span id="srvPackMemV"></span> <input type="range" id="srvPackMem" min="1024" max="8192" step="256" value="4096"></label>
     <div class="note">Nyx installs the server software, the mods that are meant for servers and the config files. Accept the Minecraft EULA afterwards, then start the server.</div>
     <div class="list" id="srvPackResults"></div>
     <div class="pager" id="srvPackPager"></div>
   </div>
+</dialog>
+
+<dialog id="srvInstDialog">
+  <form method="dialog" id="srvInstForm">
+    <h3>Server from an instance</h3>
+    <label>Instance <select id="srvInstSel"></select></label>
+    <label>Name <input id="srvInstName" required maxlength="40" autocomplete="off"></label>
+    <label>World <select id="srvInstWorld"></select></label>
+    <div class="note">The world is copied, the instance keeps its own. Nyx also copies the mods that a server can run and the config files. Mods that only work on the client are left out. Accept the Minecraft EULA afterwards, then start the server.</div>
+    <label>Memory <span id="srvInstMemV"></span> <input type="range" id="srvInstMem" min="1024" max="8192" step="256" value="4096"></label>
+    <div class="note" id="srvInstErr" style="color:var(--danger)"></div>
+    <div class="row">
+      <button type="button" id="srvInstCancel">Cancel</button>
+      <button class="primary" id="srvInstCreate">Create server</button>
+    </div>
+  </form>
 </dialog>
 
 <dialog id="srvNewDialog">
@@ -453,7 +479,19 @@
       <button class="m-chip" data-k="datapack">Datapacks</button>
       <select id="addWorld"></select>
     </div>
-    <input id="addSearch" placeholder="Search Modrinth…">
+    <div class="m-toolbar">
+      <input id="addSearch" placeholder="Search Modrinth…">
+      <select id="addSort" title="Sort by">
+        <option value="relevance">Relevance</option><option value="downloads">Downloads</option>
+        <option value="follows">Follows</option><option value="newest">Newest</option><option value="updated">Recently updated</option>
+      </select>
+      <select id="addLimit" title="Results per page">
+        <option value="10">10 per page</option><option value="20" selected>20 per page</option>
+        <option value="50">50 per page</option><option value="100">100 per page</option>
+      </select>
+      <button class="m-btn" id="addFilterBtn">Filters</button>
+    </div>
+    <div class="mr-filters" id="addFilters" hidden></div>
     <div class="list" id="addResults"></div>
     <div class="pager" id="addPager"></div>
   </div>
@@ -653,6 +691,7 @@
 <script src="sounds.js"></script>
 <script src="feed.js"></script>
 <script src="app.js"></script>
+<script src="filters.js"></script>
 <script src="library.js"></script>
 <script src="pages.js"></script>
 <script src="skins.js"></script>
