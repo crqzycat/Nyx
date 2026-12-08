@@ -160,29 +160,31 @@ fn profile_dir(l: &Layout, id: &str) -> PathBuf {
 }
 
 fn bedrock_running() -> bool {
-    let mut c = Command::new("tasklist");
-    c.args(["/FI", "IMAGENAME eq Minecraft.Windows.exe", "/NH"]);
-    quiet(&mut c);
-    c.output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).contains("Minecraft.Windows.exe"))
-        .unwrap_or(false)
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+    let running = sys
+        .processes_by_name("Minecraft.Windows.exe".as_ref())
+        .next()
+        .is_some();
+    running
 }
 
+#[cfg(windows)]
 fn make_junction(link: &Path, target: &Path) -> Result<(), String> {
-    let mut c = Command::new("cmd");
-    c.args(["/C", "mklink", "/J"]).arg(link).arg(target);
-    quiet(&mut c);
-    let out = c.output().map_err(|e| format!("Could not link the folder: {e}"))?;
-    if out.status.success() && is_link(link) {
+    junction::create(target, link)
+        .map_err(|e| format!("Could not link the folder: {e}"))?;
+    if is_link(link) {
         Ok(())
     } else {
-        Err(format!(
-            "Could not link the folder: {} {}",
-            String::from_utf8_lossy(&out.stdout).trim(),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ))
+        Err("Could not link the folder".into())
     }
 }
+
+#[cfg(not(windows))]
+fn make_junction(_link: &Path, _target: &Path) -> Result<(), String> {
+    Err("Folder links are only supported on Windows".into())
+}
+
 
 /// Lets the game use the data of instance `id`. Nothing is copied or deleted.
 fn activate(l: &Layout, id: &str) -> Result<(), String> {
