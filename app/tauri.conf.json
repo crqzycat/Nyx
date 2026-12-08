@@ -21,23 +21,42 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' asset: http://asset.localhost data: blob: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https:; media-src 'self' asset: http://asset.localhost data: blob:; object-src 'none'; base-uri 'self';"
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "msi"],
+    "targets": [
+      "nsis",
+      "msi"
+    ],
     "createUpdaterArtifacts": true,
+    "publisher": "Nyx Launcher",
+    "copyright": "Copyright © 2026 Nyx Launcher",
+    "category": "Game",
+    "shortDescription": "Nyx – Minecraft Launcher",
+    "longDescription": "Open-source Minecraft launcher with mod, modpack and server management.",
     "icon": [
       "icons/icon.ico",
       "icons/icon.png"
-    ]
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      },
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "https://timestamp.digicert.com"
+    }
   },
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDczMDNBOUM1MTg0MDU4RDgKUldUWVdFQVl4YWtEYytzTFp4a3QwQ1B2UWlKdHRjSTNwTnFxMk8vLzI2VEV6NE03ZHlqd1FJN0MK",
-      "endpoints": ["https://nyx-launcher.at/latest.json"],
-      "windows": { "installMode": "passive" }
+      "endpoints": [
+        "https://nyx-launcher.at/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }
