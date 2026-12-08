@@ -320,7 +320,9 @@ mod tests {
         let b = create(&data, &backups, "world", "manual", 1_700_000_000).unwrap();
         assert_eq!(b.name, "world-20231114-221320-manual.zip");
         let mut z = zip::ZipArchive::new(std::fs::File::open(backups.join(&b.name)).unwrap()).unwrap();
-        let names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().to_string()).collect();
+        let names: Vec<String> = (0..z.len())
+            .map(|i| z.by_index(i).unwrap().name().unwrap().into_owned())
+            .collect();
         assert!(names.contains(&"world/region/r.0.0.mca".to_string()));
         assert!(names.contains(&"world_nether/DIM-1/region/r.0.0.mca".to_string()));
         assert!(names.contains(&"world_the_end/level.dat".to_string()));
