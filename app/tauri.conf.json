@@ -50,7 +50,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDczMDNBOUM1MTg0MDU4RDgKUldUWVdFQVl4YWtEYytzTFp4a3QwQ1B2UWlKdHRjSTNwTnFxMk8vLzI2VEV6NE03ZHlqd1FJN0MK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMwMTQyMkM4QjE3QUQ2QTgKUldTbzFucXh5Q0lVTUQ2Q1VNdnNlYks2QjZLbzl3T2VPQXBIME9xWHErOWsrMkdZeVpJSGdFQWYK",
       "endpoints": [
         "https://nyx-launcher.at/latest.json"
       ],

@@ -2,3 +2,5 @@
 /app/gen
 .idea/
 /app/resources/nyxmenu.jar
+*.sig
+*.key
