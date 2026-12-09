@@ -2565,10 +2565,6 @@ impl Servers {
         tokio::time::sleep(Duration::from_millis(1500)).await;
     }
 
-    pub fn has_running(&self) -> bool {
-        !self.st().state.is_empty()
-    }
-
     /// The address of this PC in the local network (no data is sent, the socket only picks the right network card).
     pub fn local_ip() -> Option<String> {
         let sock = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
