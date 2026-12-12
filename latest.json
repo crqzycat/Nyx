@@ -1,0 +1,15 @@
+{
+  "version": "1.1.1",
+  "notes": "Kurzbeschreibung hier eintragen",
+  "pub_date": "2026-12-12T09:22:35Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzN3VTN0Yys2cVI5Q2kwQ2R6M0w2VGxFMDYrbHZiWEVqMnhGUHcrVmR1NGNFZG9qUnFQRlhGdjhKQ3B5clR0Yko0djhNSEhLK1ZsTit5MjZJbktIcndzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDY2ODY5CWZpbGU6Tnl4XzEuMS4xX3g2NC1zZXR1cC5leGUJdmVyc2lvbjoxLjEuMQpjLzJxYVVvZ3FYWTZtQ2R6aHh5SEhGMWMwS2pkQ25ETDVnMWZIcXJoR0hwa0lpbU5tNnhLQVdyNlMyUG95U3htODZoeDh5bGh5ZGZIME5iSlp5ODFBdz09Cg==",
+      "url": "https://nyx-launcher.at/download/Nyx_1.1.1_x64-setup.exe"
+    },
+    "linux-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUWVdFQVl4YWtEYzRLb1VqRnZxeG9NTTBWL2RUeVRCZzF2MTdzQ09oQU83UUtXVEI3cm5kZk1najdwenRlOHlNb0dPSWNTUGdESGlZNkJRSVl2SkdFSTNCd21FeDRFNFFrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MDY2NjU4CWZpbGU6Tnl4XzEuMS4xX2FtZDY0LkFwcEltYWdlCXZlcnNpb246MS4xLjEKL3p2MGlweDMvVXlJQUZxREtWczBhM3BmbVNtbS9WM3lFUHo1Y3d1U004YTZ6RXhvQThRVjQ3citWajhjdlJOTXRNVzRPeHlMOEdjR3hBd1dqZ0drQkE9PQo=",
+      "url": "https://nyx-launcher.at/download/Nyx_1.1.1_amd64.AppImage"
+    }
+  }
+}
