@@ -1186,7 +1186,17 @@ async fn open_path(state: State<'_, AppState>, id: String, rel: String) -> Resul
     if rel.is_empty() {
         std::fs::create_dir_all(&path).map_err(err)?;
     }
-    files::reveal(&path).map_err(err)
+    if cfg!(windows) && path.is_file() {
+        // Windows: select the file inside Explorer
+        return files::reveal(&path).map_err(err);
+    }
+    // Linux/macOS: xdg-open and `open` cannot select a file, so open the folder that contains it
+    let folder = if path.is_dir() {
+        path.clone()
+    } else {
+        path.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| path.clone())
+    };
+    open_with_system(folder.as_os_str())
 }
 
 #[tauri::command]
@@ -1197,7 +1207,41 @@ async fn add_files(
     paths: Vec<String>,
 ) -> Result<usize, String> {
     let instance = Instance::load(&state.dirs, &id).await.map_err(err)?;
-    files::add_files(&state.dirs, &instance, &rel, &paths).await.map_err(err)
+    // Copy into the folder the user is currently in (`rel`), not the instance root
+    let target = files::resolve(&state.dirs, &instance, &rel).map_err(err)?;
+    tokio::task::spawn_blocking(move || -> Result<usize, String> {
+        std::fs::create_dir_all(&target).map_err(err)?;
+        let mut count = 0usize;
+        for p in &paths {
+            let src = std::path::PathBuf::from(p);
+            let Some(name) = src.file_name() else { continue };
+            let dst = target.join(name);
+            if src.is_dir() {
+                copy_tree_plain(&src, &dst)?;
+            } else {
+                std::fs::copy(&src, &dst).map_err(err)?;
+            }
+            count += 1;
+        }
+        Ok(count)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Recursively copies a folder (used when a folder is dropped into the file browser).
+fn copy_tree_plain(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+    std::fs::create_dir_all(dst).map_err(err)?;
+    for e in std::fs::read_dir(src).map_err(err)?.flatten() {
+        let from = e.path();
+        let to = dst.join(e.file_name());
+        if from.is_dir() {
+            copy_tree_plain(&from, &to)?;
+        } else {
+            std::fs::copy(&from, &to).map_err(err)?;
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]
