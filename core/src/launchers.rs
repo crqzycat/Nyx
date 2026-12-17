@@ -77,7 +77,7 @@ fn normalize_loader(s: &str) -> Option<&'static str> {
         "fabric" => Some("fabric"),
         "quilt" => Some("quilt"),
         "forge" => Some("forge"),
-        "neoforge" => Some("neoforge"),
+        "neoforge" | "neo" => Some("neoforge"),
         _ => None,
     }
 }
@@ -273,10 +273,35 @@ fn list_tables(conn: &rusqlite::Connection) -> String {
         .unwrap_or_default()
 }
 
-/// The Modrinth App keeps its profiles in a database.
+/// The Modrinth App stores `latest` or `stable` (not a real version) when the player left the loader
+/// version on automatic; Forge versions may carry the Minecraft version in front (`1.20.1-47.2.0`).
+/// `None` means "pick the newest one at the first launch", which Nyx does for every loader.
+fn clean_loader_version(loader: &str, mc_version: &str, raw: Option<String>) -> Option<String> {
+    let v = raw?.trim().to_string();
+    if v.is_empty() || v.eq_ignore_ascii_case("latest") || v.eq_ignore_ascii_case("stable") {
+        return None;
+    }
+    if loader == "forge" {
+        if let Some(rest) = v.strip_prefix(&format!("{mc_version}-")) {
+            return Some(rest.to_string());
+        }
+    }
+    Some(v)
+}
+
+/// A copy of a database for reading. Every call gets its own file, so two reads at the same time
+/// (the import dialog and the instance dialog both look for launchers) do not overwrite each other.
+fn temp_db_copy(name: &str) -> PathBuf {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!("nyx-{}-{n}-{name}", std::process::id()))
+}
+
+/// The Modrinth App keeps its profiles in a database. Since the switch to `instances` the Minecraft
+/// version and the loader are no longer in the instance row: they are in the applied content set.
 fn read_modrinth_db(root: &Path, db: &Path) -> Result<Vec<ExternalInstance>> {
     // Work on a copy: the app may be running and holds the file open
-    let tmp = std::env::temp_dir().join("nyx-modrinth-app.db");
+    let tmp = temp_db_copy("modrinth-app.db");
     std::fs::copy(db, &tmp)?;
     // the write-ahead log holds the newest changes; the -shm index is rebuilt by SQLite and must not be copied
     let _ = std::fs::remove_file(PathBuf::from(format!("{}-shm", tmp.display())));
@@ -289,43 +314,94 @@ fn read_modrinth_db(root: &Path, db: &Path) -> Result<Vec<ExternalInstance>> {
     }
     let result = (|| -> Result<Vec<ExternalInstance>> {
         let conn = rusqlite::Connection::open(&tmp)?;
+        let has_table = |name: &str| {
+            conn.query_row("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1", [name], |_| Ok(()))
+                .is_ok()
+        };
+        // The profile folders normally live in `<root>/profiles`; a custom app directory moves them
+        let mut bases = vec![root.join("profiles"), root.join("instances")];
+        if let Ok(Some(custom)) =
+            conn.query_row("SELECT custom_dir FROM settings LIMIT 1", [], |r| r.get::<_, Option<String>>(0))
+        {
+            let custom = custom.trim().to_string();
+            if !custom.is_empty() {
+                bases.push(PathBuf::from(&custom).join("profiles"));
+                bases.push(PathBuf::from(&custom).join("instances"));
+                bases.push(PathBuf::from(&custom));
+            }
+        }
+        // Newer app: `instances` plus the applied content set, which holds the version and the loader.
+        // An instance without an applied set gets NULL there and is skipped below.
+        // Older app: one `profiles` table with everything in it.
+        let (table, sql) = if has_table("instances") && has_table("instance_content_sets") {
+            (
+                "instances",
+                "SELECT i.path AS path, i.name AS name, s.game_version AS game_version, \
+                 s.loader AS mod_loader, s.loader_version AS mod_loader_version \
+                 FROM instances i LEFT JOIN instance_content_sets s \
+                 ON s.id = i.applied_content_set_id AND s.instance_id = i.id"
+                    .to_string(),
+            )
+        } else {
+            let table = if has_table("profiles") { "profiles" } else { "instances" };
+            (table, format!("SELECT * FROM {table}"))
+        };
         let mut stmt = conn
-            .prepare("SELECT * FROM profiles")
+            .prepare(&sql)
             .map_err(|e| anyhow::anyhow!("{e} (tables: {})", list_tables(&conn)))?;
         // Look the columns up by name, so a changed layout gives a clear message
         let cols: Vec<String> = stmt.column_names().into_iter().map(|c| c.to_lowercase()).collect();
-        let idx = |name: &str| cols.iter().position(|c| c == name);
-        let (Some(i_path), Some(i_name), Some(i_version)) = (idx("path"), idx("name"), idx("game_version")) else {
-            bail!("unexpected layout of the profiles table (columns: {})", cols.join(", "));
+        let find = |names: &[&str]| names.iter().find_map(|n| cols.iter().position(|c| c.as_str() == *n));
+        let i_path = find(&["path", "slug", "folder", "folder_name", "directory", "dir", "relative_path", "instance_path", "id"]);
+        let i_name = find(&["name", "display_name", "title"]);
+        let i_version = find(&["game_version", "minecraft_version", "mc_version"]);
+        let (Some(i_path), Some(i_name), Some(i_version)) = (i_path, i_name, i_version) else {
+            bail!("unexpected layout of the {table} table (columns: {})", cols.join(", "));
         };
-        let (i_loader, i_loader_version) = (idx("mod_loader"), idx("mod_loader_version"));
+        let i_loader = find(&["mod_loader", "loader", "modloader", "loader_type"]);
+        let i_loader_version = find(&["mod_loader_version", "loader_version", "modloader_version"]);
+        if i_loader.is_none() && table != "profiles" {
+            // Without a loader column every instance would be imported as Vanilla, which would be wrong
+            bail!("the {table} table has no mod loader column (columns: {})", cols.join(", "));
+        }
+        // NULL or odd column types are allowed: one strange row must not hide all the others
         let rows = stmt.query_map([], |r| {
             Ok((
-                r.get::<_, String>(i_path)?,
-                r.get::<_, String>(i_name)?,
-                r.get::<_, String>(i_version)?,
-                i_loader.and_then(|i| r.get::<_, Option<String>>(i).ok().flatten()),
-                i_loader_version.and_then(|i| r.get::<_, Option<String>>(i).ok().flatten()),
+                cell_text(r, i_path),
+                cell_text(r, i_name),
+                cell_text(r, i_version),
+                i_loader.and_then(|i| cell_text(r, i)),
+                i_loader_version.and_then(|i| cell_text(r, i)),
             ))
         })?;
         let mut out = Vec::new();
         let (mut total, mut sample_missing) = (0, None);
         for row in rows {
-            let (path, name, mc_version, loader, loader_version) = row?;
+            let (Some(path), Some(name), Some(mc_version), loader, loader_version) = row? else {
+                continue;
+            };
             total += 1;
-            let dir = root.join("profiles").join(&path);
+            let dir = bases
+                .iter()
+                .map(|b| b.join(&path))
+                .find(|d| d.is_dir())
+                .unwrap_or_else(|| root.join("profiles").join(&path));
             if !dir.is_dir() && sample_missing.is_none() {
                 sample_missing = Some(dir.display().to_string());
             }
-            let loader = loader.filter(|l| !l.is_empty()).unwrap_or_else(|| "vanilla".to_string()).to_lowercase();
-            if !dir.is_dir() || !["vanilla", "fabric", "quilt", "forge", "neoforge"].contains(&loader.as_str()) {
+            // no loader means Vanilla; the names of the app and of other launchers are all mapped here
+            let Some(loader) = normalize_loader(loader.as_deref().unwrap_or("vanilla")) else {
+                continue;
+            };
+            if !dir.is_dir() {
                 continue;
             }
+            let loader_version = clean_loader_version(loader, &mc_version, loader_version);
             out.push(ExternalInstance {
                 name,
                 mc_version,
-                loader,
-                loader_version: loader_version.filter(|v| !v.is_empty()),
+                loader: loader.to_string(),
+                loader_version,
                 game_dir: game_dir_string(&dir),
             });
         }
@@ -372,6 +448,7 @@ fn read_modrinth_profile_jsons(root: &Path) -> Vec<ExternalInstance> {
             Value::Object(o) => o.get("id").and_then(|v| v.as_str()).map(str::to_string),
             _ => None,
         };
+        let loader_version = clean_loader_version(&loader, &mc_version, loader_version);
         let folder = entry.file_name().to_string_lossy().into_owned();
         out.push(ExternalInstance {
             name: meta["name"].as_str().map(str::to_string).unwrap_or(folder),
@@ -399,7 +476,8 @@ fn read_modrinth_root(root: &Path) -> (Vec<ExternalInstance>, Option<String>) {
     if !list.is_empty() {
         return (list, None);
     }
-    (Vec::new(), note.or_else(|| Some("No profiles found in this folder.".to_string())))
+    let fallback = if db.is_file() { "No profiles found in this folder." } else { "No app.db in this folder." };
+    (Vec::new(), note.or_else(|| Some(fallback.to_string())))
 }
 
 fn detect_modrinth_app() -> ExternalLauncher {
@@ -412,23 +490,42 @@ fn detect_modrinth_app() -> ExternalLauncher {
             bases.push(PathBuf::from(l));
         }
     }
-    let candidates: Vec<PathBuf> = bases
-        .iter()
-        .flat_map(|b| ["ModrinthApp", "com.modrinth.theseus", "Modrinth App"].map(|n| b.join(n)))
-        .collect();
+    if cfg!(target_os = "linux") {
+        // A moved data folder (XDG_DATA_HOME) and the Flatpak version of the app
+        if let Some(x) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+            bases.push(PathBuf::from(x));
+        }
+        if let Some(h) = home() {
+            bases.push(h.join(".var").join("app").join("com.modrinth.ModrinthApp").join("data"));
+        }
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for b in &bases {
+        for n in ["ModrinthApp", "com.modrinth.theseus", "Modrinth App"] {
+            let c = b.join(n);
+            if !candidates.contains(&c) {
+                candidates.push(c);
+            }
+        }
+    }
 
-    let mut note = None;
+    let mut notes: Vec<String> = Vec::new();
     for root in candidates.iter().filter(|r| r.is_dir()) {
         let (instances, why) = read_modrinth_root(root);
         if !instances.is_empty() {
             return ExternalLauncher { name: "Modrinth App".into(), instances, note: None, custom: false };
         }
-        note = why.map(|w| format!("{w} ({})", root.display()));
+        // every folder keeps its own reason, so the useful one is not hidden by an unrelated folder
+        if let Some(w) = why {
+            notes.push(format!("{w} ({})", root.display()));
+        }
     }
-    let note = note.unwrap_or_else(|| {
+    let note = if notes.is_empty() {
         let looked: Vec<String> = candidates.iter().map(|c| c.display().to_string()).collect();
         format!("Not found. Looked in: {}", looked.join(", "))
-    });
+    } else {
+        notes.join(" | ")
+    };
     ExternalLauncher { name: "Modrinth App".into(), instances: Vec::new(), note: Some(note), custom: false }
 }
 
@@ -535,7 +632,7 @@ fn cell_text(r: &rusqlite::Row, i: usize) -> Option<String> {
 /// columns are looked up by name; if they do not fit, the error lists what the database really contains.
 fn read_oneclient_db(root: &Path, db: &Path) -> Result<Vec<ExternalInstance>> {
     // Work on a copy: the launcher may be running and holds the file open
-    let tmp = std::env::temp_dir().join("nyx-oneclient.db");
+    let tmp = temp_db_copy("oneclient.db");
     std::fs::copy(db, &tmp)?;
     let _ = std::fs::remove_file(PathBuf::from(format!("{}-shm", tmp.display())));
     let wal_src = PathBuf::from(format!("{}-wal", db.display()));
@@ -844,10 +941,8 @@ pub async fn import(dirs: &Dirs, launcher: &str, game_dir: &str, extra: Vec<Path
         .find(|i| i.game_dir == game_dir)
         .context("this instance was not found any more")?;
 
+    // An unknown loader version is fine: Nyx pins the newest one at the first launch
     let loader = Loader::parse(&ext.loader);
-    if loader != Loader::Vanilla && ext.loader_version.is_none() {
-        bail!("the mod loader version of this instance is unknown");
-    }
     let name: String = ext.name.chars().take(40).collect();
     let mut instance = Instance::create(dirs, &name, &ext.mc_version, loader).await?;
     instance.loader_version = if loader == Loader::Vanilla { None } else { ext.loader_version.clone() };
@@ -905,6 +1000,44 @@ mod tests {
                 println!("   {} | {} | {} {:?}", i.name, i.mc_version, i.loader, i.loader_version);
             }
         }
+    }
+
+    #[test]
+    fn modrinth_loader_versions() {
+        let c = |l: &str, mc: &str, v: &str| clean_loader_version(l, mc, Some(v.to_string()));
+        assert_eq!(c("fabric", "1.21.1", "latest"), None);
+        assert_eq!(c("fabric", "1.21.1", "Stable"), None);
+        assert_eq!(c("fabric", "1.21.1", " "), None);
+        assert_eq!(c("fabric", "1.21.1", "0.16.5").as_deref(), Some("0.16.5"));
+        assert_eq!(c("forge", "1.20.1", "1.20.1-47.2.0").as_deref(), Some("47.2.0"));
+        assert_eq!(c("forge", "1.20.1", "47.2.0").as_deref(), Some("47.2.0"));
+        assert_eq!(clean_loader_version("fabric", "1.21.1", None), None);
+    }
+
+    #[test]
+    fn modrinth_app_database() {
+        let root = temp("modrinth-db");
+        for p in ["Auto", "Pinned", "Plain"] {
+            std::fs::create_dir_all(root.join("profiles").join(p)).unwrap();
+        }
+        let conn = rusqlite::Connection::open(root.join("app.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE profiles (path TEXT, name TEXT, game_version TEXT, mod_loader TEXT, mod_loader_version TEXT);
+             INSERT INTO profiles VALUES ('Auto', 'Auto pack', '1.21.1', 'fabric', 'stable');
+             INSERT INTO profiles VALUES ('Pinned', 'Pinned pack', '1.20.1', 'forge', '1.20.1-47.2.0');
+             INSERT INTO profiles VALUES ('Plain', 'Plain', '1.21.1', 'vanilla', NULL);
+             INSERT INTO profiles VALUES ('Gone', 'Folder missing', '1.21.1', 'fabric', '0.16.5');",
+        )
+        .unwrap();
+        drop(conn);
+        let (list, note) = read_modrinth_root(&root);
+        assert!(note.is_none(), "{note:?}");
+        assert_eq!(list.len(), 3);
+        let by = |n: &str| list.iter().find(|i| i.name == n).unwrap();
+        assert_eq!(by("Auto pack").loader_version, None);
+        assert_eq!(by("Pinned pack").loader_version.as_deref(), Some("47.2.0"));
+        assert_eq!(by("Plain").loader, "vanilla");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1021,5 +1154,50 @@ mod tests {
         assert!(detect_lunar_at(&lunar, &game.join("missing")).is_empty());
         let _ = std::fs::remove_dir_all(&lunar);
         let _ = std::fs::remove_dir_all(&game);
+    }
+
+    /// The Modrinth App after the switch to `instances` (no `profiles` table): the version and the loader
+    /// are in the applied content set, and an instance without one is left out.
+    #[test]
+    fn modrinth_instances_with_content_sets() {
+        let root = temp("instances");
+        for p in ["fabric-pack", "neo-pack", "neo-under", "forge-pack", "plain-pack", "unlinked"] {
+            std::fs::create_dir_all(root.join("profiles").join(p)).unwrap();
+        }
+        let conn = rusqlite::Connection::open(root.join("app.db")).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE instances (id TEXT NOT NULL, path TEXT NOT NULL, applied_content_set_id TEXT NULL, name TEXT NOT NULL, PRIMARY KEY (id), UNIQUE (path));
+             CREATE TABLE instance_content_sets (id TEXT NOT NULL, instance_id TEXT NOT NULL, name TEXT NOT NULL, game_version TEXT NOT NULL, loader TEXT NOT NULL, loader_version TEXT NULL, PRIMARY KEY (id));
+             INSERT INTO instances VALUES ('a', 'fabric-pack', 'set-a', 'Fabric Pack');
+             INSERT INTO instances VALUES ('b', 'neo-pack', 'set-b', 'Neo Pack');
+             INSERT INTO instances VALUES ('c', 'neo-under', 'set-c', 'Neo Underscore');
+             INSERT INTO instances VALUES ('d', 'forge-pack', 'set-d', 'Forge Pack');
+             INSERT INTO instances VALUES ('e', 'plain-pack', 'set-e', 'Plain');
+             INSERT INTO instances VALUES ('f', 'unlinked', NULL, 'Unlinked');
+             INSERT INTO instances VALUES ('g', 'gone', 'set-g', 'Gone');
+             INSERT INTO instance_content_sets VALUES ('set-a', 'a', 'Default', '1.21.1', 'fabric', '0.16.5');
+             INSERT INTO instance_content_sets VALUES ('set-b', 'b', 'Default', '1.21.1', 'neoforge', 'latest');
+             INSERT INTO instance_content_sets VALUES ('set-c', 'c', 'Default', '1.21.1', 'neo_forge', '21.1.172');
+             INSERT INTO instance_content_sets VALUES ('set-d', 'd', 'Default', '1.20.1', 'forge', '1.20.1-47.2.0');
+             INSERT INTO instance_content_sets VALUES ('set-e', 'e', 'Default', '1.21.4', 'vanilla', NULL);
+             INSERT INTO instance_content_sets VALUES ('set-g', 'g', 'Default', '1.21.1', 'fabric', '0.16.5');",
+        )
+        .unwrap();
+        drop(conn);
+
+        let (list, note) = read_modrinth_root(&root);
+        assert!(note.is_none(), "{note:?}");
+        let by = |n: &str| list.iter().find(|i| i.name == n).unwrap_or_else(|| panic!("{n} missing: {list:?}"));
+        assert_eq!(list.len(), 5, "{list:?}");
+        assert_eq!((by("Fabric Pack").mc_version.as_str(), by("Fabric Pack").loader.as_str()), ("1.21.1", "fabric"));
+        assert_eq!(by("Fabric Pack").loader_version.as_deref(), Some("0.16.5"));
+        assert_eq!(by("Neo Pack").loader, "neoforge");
+        assert_eq!(by("Neo Pack").loader_version, None);
+        assert_eq!(by("Neo Underscore").loader, "neoforge");
+        assert_eq!(by("Neo Underscore").loader_version.as_deref(), Some("21.1.172"));
+        assert_eq!(by("Forge Pack").loader_version.as_deref(), Some("47.2.0"));
+        assert_eq!(by("Plain").loader, "vanilla");
+        assert!(by("Plain").game_dir.ends_with("plain-pack"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
