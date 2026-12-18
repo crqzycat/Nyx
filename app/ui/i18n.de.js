@@ -1,5 +1,8 @@
 // German texts. The English text is the key, see i18n.js.
 I18N.de = {
+ "Skin preview": "Skin-Vorschau",
+ "Show my skin": "Meinen Skin anzeigen",
+ "Shows your current skin in the corner of the launcher, on every page.": "Zeigt deinen aktuellen Skin in einer Ecke des Launchers, auf jeder Seite.",
  "Export, import and reset your settings.": "Einstellungen exportieren, importieren und zurücksetzen.",
  "Mods you want in every new instance.": "Mods, die in jeder neuen Instanz sein sollen.",
  "Themes, colors, background and fonts.": "Themes, Farben, Hintergrund und Schriften.",

@@ -162,7 +162,7 @@ pub fn defaults() -> Value {
             "serverList": "merge"
         },
         "search": { "mode": "infinite" },
-        "skins": { "sort": "added", "collapsed": { "your": false, "defaults": false, "capes": false, "customCapes": false } },
+        "skins": { "preview": { "enabled": false }, "sort": "added", "collapsed": { "your": false, "defaults": false, "capes": false, "customCapes": false } },
         "language": "en",
         "shortcuts": {
             "quickSearch": "Ctrl+K",

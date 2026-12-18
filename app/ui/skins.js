@@ -112,6 +112,7 @@ async function applyDefault(d) {
 
 function afterSkinChange() {
   if (SK.acc) delete heads[SK.acc.uuid];
+  SKIN_PREVIEW.cache = {};
   showAccount();
 }
 
@@ -269,3 +270,60 @@ async function loadSkins() {
   }
   if (currentTab === 'skins') renderSkins();
 }
+
+// ---------- skin preview: the current skin in a corner of the launcher, on every page ----------
+const SKIN_PREVIEW = { cache: {} };
+let skinPreviewSeq = 0;
+
+const skinPreviewOn = () => !!(S.data.skins && S.data.skins.preview && S.data.skins.preview.enabled);
+
+function loadSkinImage(src) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+// Slim skins leave the outer column of the right arm (x 47, y 20-31) empty on 64x64 skins.
+function isSlimSkin(img) {
+  if (img.height < 64) return false;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  if (!g) return false;
+  g.drawImage(img, 0, 0);
+  const px = g.getImageData(47, 20, 1, 12).data;
+  for (let i = 3; i < px.length; i += 4) if (px[i] > 0) return false;
+  return true;
+}
+
+// Shows the skin of the active Microsoft account, or Steve when there is none, and hides the preview when it is off.
+async function refreshSkinPreview() {
+  const box = document.getElementById('skinPreview');
+  const canvas = document.getElementById('skinPreviewCanvas');
+  if (!box || !canvas) return;
+  if (!skinPreviewOn()) { box.hidden = true; return; }
+  const seq = ++skinPreviewSeq;
+  const acc = (typeof accountList !== 'undefined' ? accountList : []).find((a) => a.active);
+  let src = 'skins/default/steve.png';
+  if (acc && acc.kind === 'microsoft') {
+    if (SKIN_PREVIEW.cache[acc.uuid] === undefined) {
+      let url = null;
+      try { url = await invoke('get_skin', { uuid: acc.uuid }); } catch (e) { url = null; }
+      SKIN_PREVIEW.cache[acc.uuid] = url;
+    }
+    if (SKIN_PREVIEW.cache[acc.uuid]) src = SKIN_PREVIEW.cache[acc.uuid];
+  }
+  const img = await loadSkinImage(src);
+  if (seq !== skinPreviewSeq) return; // a newer refresh has started
+  if (!img) { box.hidden = true; return; }
+  drawSkin(canvas, img, isSlimSkin(img), 4);
+  box.title = acc ? acc.name : tr('Skin');
+  box.hidden = false;
+  box.onclick = () => showTab('skins');
+}
+
+function applySkinPreview() { refreshSkinPreview(); }

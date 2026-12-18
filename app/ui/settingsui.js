@@ -484,6 +484,8 @@ function buildInterface(box) {
   const startTabs = [['home', 'Home'], ['instances', 'Library'], ['discover', 'Discover']];
   box.replaceChildren(
     panel('Language', lang),
+    panel('Skin preview',
+      swCtl('Show my skin', 'skins.preview.enabled', applySkinPreview, 'Shows your current skin in the corner of the launcher, on every page.')),
     panel('Sidebar',
       swCtl('Icons only', 'sidebar.iconsOnly', rebuildNav, 'Turn off to show labels under the icons.'),
       selCtl('Position', 'sidebar.position', [['left', tr('Left')], ['right', tr('Right')], ['top', tr('Top')], ['bottom', tr('Bottom')]], applySidebarPosition),

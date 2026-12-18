@@ -264,6 +264,7 @@ function renderAccounts() {
   const home = $('#homeTitle');
   if (home) home.textContent = active ? t('Welcome back, {0}', [active.name]) : tr('Welcome back');
   if (!$('#accPop').hidden) renderAccPop();
+  refreshSkinPreview();
 }
 
 async function showAccount() {

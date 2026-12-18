@@ -37,7 +37,7 @@ const DEFAULT_SETTINGS = {
     onCreate: 'ask', beforeLaunch: false, afterExit: 'off', reverse: false, serverList: 'merge',
   },
   search: { mode: 'infinite' },
-  skins: { sort: 'added', collapsed: { your: false, defaults: false, capes: false, customCapes: false } },
+  skins: { preview: { enabled: false }, sort: 'added', collapsed: { your: false, defaults: false, capes: false, customCapes: false } },
   language: 'en',
   shortcuts: { quickSearch: 'Ctrl+K', goHome: '', goLibrary: '', goDiscover: '', goSettings: '', newInstance: '', checkUpdates: '', playLast: '', toggleHovered: '' },
   instances: {},
