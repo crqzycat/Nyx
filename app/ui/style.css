@@ -700,10 +700,8 @@
   select option, select optgroup { background:var(--card); color:var(--text); }
   select:disabled { opacity:.5; cursor:default; }
 
-  /* skin preview: a small figure of the current skin, visible on every page */
-  .skin-preview { position:fixed; right:16px; bottom:16px; z-index:50; padding:6px; cursor:pointer; background:var(--panel-s); border:var(--bw) solid var(--line); border-radius:calc(12px * var(--rs)); box-shadow:0 6px 20px rgba(0,0,0,.35); transition:transform .15s; }
+  /* skin preview: a small figure of the current skin, in the sidebar above the account button */
+  .skin-preview { flex-shrink:0; padding:4px; cursor:pointer; background:var(--card-s); border:var(--bw) solid var(--line); border-radius:calc(10px * var(--rs)); transition:transform .15s; }
   .skin-preview[hidden] { display:none; }
   .skin-preview:hover { transform:translateY(-2px); }
-  .skin-preview canvas { display:block; width:64px; height:128px; image-rendering:pixelated; }
-  body[data-nav="bottom"] .skin-preview { bottom:90px; }
-  body[data-nav="right"] .skin-preview { right:90px; }
+  .skin-preview canvas { display:block; width:48px; height:96px; image-rendering:pixelated; }

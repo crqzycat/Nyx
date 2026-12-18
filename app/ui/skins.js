@@ -320,7 +320,7 @@ async function refreshSkinPreview() {
   const img = await loadSkinImage(src);
   if (seq !== skinPreviewSeq) return; // a newer refresh has started
   if (!img) { box.hidden = true; return; }
-  drawSkin(canvas, img, isSlimSkin(img), 4);
+  drawSkin(canvas, img, isSlimSkin(img), 3);
   box.title = acc ? acc.name : tr('Skin');
   box.hidden = false;
   box.onclick = () => showTab('skins');
