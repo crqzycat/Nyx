@@ -270,7 +270,9 @@ mod tests {
         let out = dir.join("out.zip");
         write_zip(&out, "info", files).unwrap();
         let mut z = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
-        let names: Vec<String> = (0..z.len()).map(|i| z.by_index(i).unwrap().name().to_string()).collect();
+        let names: Vec<String> = (0..z.len())
+            .map(|i| z.by_index(i).unwrap().name().unwrap().into_owned())
+            .collect();
         assert!(names.contains(&"info.txt".to_string()));
         assert!(names.contains(&"latest.log".to_string()));
         assert!(names.contains(&"mods.txt".to_string()));

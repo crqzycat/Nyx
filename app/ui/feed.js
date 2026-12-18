@@ -14,7 +14,7 @@ function scrollParent(node) {
 // `fetchPage(page)` returns { hits, total_hits }.
 // `render(feed, from)` draws feed.hits from index `from` on (0 = draw everything again) and ends with feed.finish(box, pagerBox).
 // While scrolling only new rows are appended, so the rows that are already there are never rebuilt.
-function createFeed({ fetchPage, render }) {
+function createFeed({ fetchPage, render, size }) {
   const f = { hits: [], page: 1, total: 0, lastCount: 1, loading: false, loaded: false, error: null, token: 0, io: null };
   const cap = () => Math.min(f.total, 9900); // Modrinth only serves the first 10,000 results
   f.hasMore = () => searchMode() === 'infinite' && f.loaded && f.hits.length < cap() && f.lastCount > 0;
@@ -61,7 +61,7 @@ function createFeed({ fetchPage, render }) {
   f.finish = (box, pagerBox) => {
     f.io && f.io.disconnect();
     if (searchMode() === 'pages') {
-      renderPagerInto(pagerBox, f.page, f.total, (n) => { f.goto(n); box.scrollTop = 0; const sp = scrollParent(box); if (sp) sp.scrollTop = 0; });
+      renderPagerInto(pagerBox, f.page, f.total, (n) => { f.goto(n); box.scrollTop = 0; const sp = scrollParent(box); if (sp) sp.scrollTop = 0; }, size ? size() : PAGE);
       return;
     }
     pagerBox.replaceChildren();
