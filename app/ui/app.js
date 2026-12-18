@@ -269,6 +269,7 @@ function renderAccounts() {
 
 async function showAccount() {
   try { accountList = await invoke('list_accounts'); } catch (e) { accountList = []; }
+  SKIN_PREVIEW.ready = true;
   renderAccounts();
   const results = await Promise.all(accountList.map(loadHead));
   if (results.some(Boolean)) renderAccounts(); // heads arrived

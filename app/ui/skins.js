@@ -258,6 +258,7 @@ async function loadSkins() {
   // which skin is on the account right now? Unknown ones are added to "Your skins".
   let url = null;
   try { url = await invoke('get_skin', { uuid: acc.uuid }); } catch (e) { /* default skin */ }
+  if (url) SKIN_PREVIEW.cache[acc.uuid] = url;
   if (!url) return;
   const hash = fnv64Hex(bytesFromDataUrl(url));
   const def = SK.defaults.find((d) => d.hash === hash);
@@ -271,8 +272,10 @@ async function loadSkins() {
   if (currentTab === 'skins') renderSkins();
 }
 
-// ---------- skin preview: the current skin in a corner of the launcher, on every page ----------
-const SKIN_PREVIEW = { cache: {} };
+// ---------- skin preview: the current skin in the sidebar, on every page ----------
+// Only one get_skin request per account is ever in flight, failures are not cached,
+// and the preview never falls back to Steve unless the active account is known to be offline.
+const SKIN_PREVIEW = { cache: {}, inflight: {}, shownKey: null, ready: false, retry: null };
 let skinPreviewSeq = 0;
 
 const skinPreviewOn = () => !!(S.data.skins && S.data.skins.preview && S.data.skins.preview.enabled);
@@ -300,30 +303,47 @@ function isSlimSkin(img) {
   return true;
 }
 
-// Shows the skin of the active Microsoft account, or Steve when there is none, and hides the preview when it is off.
+// One shared request per account; a successful result is cached, a failure is not.
+function skinPreviewFetch(acc) {
+  if (SKIN_PREVIEW.cache[acc.uuid]) return Promise.resolve(SKIN_PREVIEW.cache[acc.uuid]);
+  if (!SKIN_PREVIEW.inflight[acc.uuid]) {
+    SKIN_PREVIEW.inflight[acc.uuid] = invoke('get_skin', { uuid: acc.uuid })
+      .then((url) => { if (url) SKIN_PREVIEW.cache[acc.uuid] = url; return url || null; })
+      .catch(() => null)
+      .finally(() => { delete SKIN_PREVIEW.inflight[acc.uuid]; });
+  }
+  return SKIN_PREVIEW.inflight[acc.uuid];
+}
+
 async function refreshSkinPreview() {
   const box = document.getElementById('skinPreview');
   const canvas = document.getElementById('skinPreviewCanvas');
   if (!box || !canvas) return;
-  if (!skinPreviewOn()) { box.hidden = true; return; }
+  if (!skinPreviewOn()) { box.hidden = true; SKIN_PREVIEW.shownKey = null; return; }
+  if (!SKIN_PREVIEW.ready) return; // accounts not loaded yet, nothing to show
   const seq = ++skinPreviewSeq;
-  const acc = (typeof accountList !== 'undefined' ? accountList : []).find((a) => a.active);
-  let src = 'skins/default/steve.png';
-  if (acc && acc.kind === 'microsoft') {
-    if (SKIN_PREVIEW.cache[acc.uuid] === undefined) {
-      let url = null;
-      try { url = await invoke('get_skin', { uuid: acc.uuid }); } catch (e) { url = null; }
-      SKIN_PREVIEW.cache[acc.uuid] = url;
-    }
-    if (SKIN_PREVIEW.cache[acc.uuid]) src = SKIN_PREVIEW.cache[acc.uuid];
-  }
-  const img = await loadSkinImage(src);
+  const acc = accountList.find((a) => a.active) || null;
+  const microsoft = !!acc && acc.kind === 'microsoft';
+  let src = null;
+  if (!microsoft) src = 'skins/default/steve.png'; // offline or no account: Minecraft shows Steve
+  else src = await skinPreviewFetch(acc);
   if (seq !== skinPreviewSeq) return; // a newer refresh has started
-  if (!img) { box.hidden = true; return; }
+  if (!src) {
+    // could not load the skin: keep what is shown, try again later
+    if (!SKIN_PREVIEW.shownKey) box.hidden = true;
+    if (!SKIN_PREVIEW.retry) SKIN_PREVIEW.retry = setTimeout(() => { SKIN_PREVIEW.retry = null; refreshSkinPreview(); }, 20000);
+    return;
+  }
+  const key = (microsoft ? 'ms:' + acc.uuid : 'steve') + ':' + src.length;
+  if (key === SKIN_PREVIEW.shownKey && !box.hidden) { box.title = acc ? acc.name : tr('Skin'); return; }
+  const img = await loadSkinImage(src);
+  if (seq !== skinPreviewSeq) return;
+  if (!img) return;
   drawSkin(canvas, img, isSlimSkin(img), 3);
+  SKIN_PREVIEW.shownKey = key;
   box.title = acc ? acc.name : tr('Skin');
   box.hidden = false;
-  box.onclick = () => showTab('skins');
+  box.onclick = () => { if (currentTab !== 'skins') showTab('skins'); };
 }
 
 function applySkinPreview() { refreshSkinPreview(); }
