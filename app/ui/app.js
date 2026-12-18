@@ -1559,21 +1559,9 @@ async function mOpenVersions(m) {
 
 // --- add content (browse Modrinth for this instance)
 const B = { kind: 'mod', world: null, installed: new Set(), timer: null, token: 0 };
-const addSize = () => +$('#addLimit').value || PAGE;
-let addFilters = null;
-let addFilterLabel = () => {};
 const addFeed = createFeed({
-  fetchPage: (page) => invoke('search_mods_ex', {
-    id: M.inst.id,
-    kind: B.kind,
-    query: $('#addSearch').value.trim(),
-    facets: addFilters ? addFilters.facets() : [],
-    sort: $('#addSort').value || null,
-    offset: (page - 1) * addSize(),
-    limit: addSize(),
-  }),
+  fetchPage: (page) => invoke('search_mods_page', { id: M.inst.id, kind: B.kind, query: $('#addSearch').value.trim(), offset: (page - 1) * PAGE }),
   render: (f, from) => renderBResults(from),
-  size: addSize,
 });
 const BQ = { queue: [], keys: new Set(), running: null, busy: false };
 const bKey = (h) => `${M.inst.id}:${B.kind}:${B.kind === 'datapack' ? B.world : ''}:${h.project_id}`;
@@ -1582,19 +1570,6 @@ const bCtx = () => ({ id: M.inst.id, kind: B.kind, world: B.kind === 'datapack' 
 function openAdd() {
   $('#addTitle').textContent = t('Add content to {0}', [M.inst.name]);
   $('#addSearch').value = '';
-  if (!addFilters) {
-    addFilters = createFilters({
-      box: $('#addFilters'),
-      getType: () => B.kind,
-      withLoader: false,
-      versionSel: null,
-      onChange: () => { addFilterLabel(); bSearch(); },
-      onCount: () => addFilterLabel(),
-    });
-    addFilterLabel = bindFilterToggle($('#addFilterBtn'), $('#addFilters'), addFilters);
-    $('#addSort').onchange = () => bSearch();
-    $('#addLimit').onchange = () => bSearch();
-  }
   $('#addDialog').showModal();
   setBKind(M.filter === 'all' ? 'mod' : M.filter);
 }
@@ -1603,7 +1578,6 @@ $('#addClose').onclick = () => $('#addDialog').close();
 
 async function setBKind(k) {
   B.kind = k;
-  if (addFilters) { addFilters.reset(); addFilterLabel(); }
   document.querySelectorAll('#addChips .m-chip').forEach((c) => c.classList.toggle('active', c.dataset.k === k));
   $('#addWorld').style.display = k === 'datapack' ? 'inline-block' : 'none';
   addFeed.hits = []; addFeed.loaded = false; addFeed.error = null; addFeed.token++;
@@ -2290,41 +2264,26 @@ $('#homeCheck').onclick = async () => {
 // ---------- Discover ----------
 const PAGE = 20;
 const D = { type: 'mod', page: 1, offset: 0, total: 0, token: 0, timer: null, ready: false };
-const dSize = () => +$('#dLimit').value || PAGE;
-let dFilters = null;
-let dFilterLabel = () => {};
 
 async function initDiscover() {
   if (D.ready) return;
   D.ready = true;
-  dFilters = createFilters({
-    box: $('#dFilters'),
-    getType: () => D.type,
-    withLoader: true,
-    versionSel: $('#dVersion'),
-    onChange: () => { dFilterLabel(); D.page = 1; discoverSearch(false); },
-    onCount: () => dFilterLabel(),
-  });
-  dFilterLabel = bindFilterToggle($('#dFilterBtn'), $('#dFilters'), dFilters);
-  await mrFillVersions($('#dVersion'), false);
-  if ($('#dVersion').options.length < 2) {
-    try {
-      const versions = await invoke('release_versions', { loader: 'vanilla' });
-      $('#dVersion').append(...versions.map((v) => el('option', { value: v, textContent: v })));
-    } catch (e) { /* the filter stays on "any version" */ }
-  }
+  try {
+    const versions = await invoke('release_versions', { loader: 'vanilla' });
+    $('#dVersion').append(...versions.map((v) => el('option', { value: v, textContent: v })));
+  } catch (e) { /* the filter stays on "any version" */ }
   setDiscoverType('mod');
 }
 
 function setDiscoverType(type) {
   D.type = type;
   document.querySelectorAll('#dTypes .m-chip').forEach((c) => c.classList.toggle('active', c.dataset.t === type));
-  if (dFilters) { dFilters.reset(true); dFilterLabel(); }
+  $('#dLoader').style.display = type === 'mod' || type === 'modpack' ? 'inline-block' : 'none';
   D.page = 1;
   discoverSearch(false);
 }
 document.querySelectorAll('#dTypes .m-chip').forEach((c) => (c.onclick = () => setDiscoverType(c.dataset.t)));
-for (const id of ['#dVersion', '#dSort', '#dLimit']) $(id).onchange = () => { dFilterLabel(); D.page = 1; discoverSearch(false); };
+for (const id of ['#dVersion', '#dLoader', '#dSort']) $(id).onchange = () => { D.page = 1; discoverSearch(false); };
 $('#dSearch').oninput = () => {
   clearTimeout(D.timer);
   D.timer = setTimeout(() => { D.page = 1; discoverSearch(false); }, 350);
@@ -2332,9 +2291,9 @@ $('#dSearch').oninput = () => {
 
 // Numbered pages like on Modrinth, used by every search list: ‹ 1 … 4 5 [6] 7 8 … 99 ›
 // Modrinth only serves the first 10,000 results, so the last page is capped.
-function renderPagerInto(box, page, total, go, size = PAGE) {
+function renderPagerInto(box, page, total, go) {
   box.replaceChildren();
-  const last = Math.max(1, Math.ceil(Math.min(total, 9900) / size));
+  const last = Math.max(1, Math.ceil(Math.min(total, 9900) / PAGE));
   if (last <= 1) return;
   const nav = (n) => () => go(n);
   box.append(
@@ -2353,16 +2312,15 @@ function renderPagerInto(box, page, total, go, size = PAGE) {
 }
 
 const discoverFeed = createFeed({
-  fetchPage: (page) => invoke('discover_search_ex', {
+  fetchPage: (page) => invoke('discover_search', {
     projectType: D.type,
     query: $('#dSearch').value.trim(),
-    facets: dFilters ? dFilters.facets() : [],
+    mcVersion: $('#dVersion').value || null,
+    loader: $('#dLoader').value || null,
     sort: $('#dSort').value || null,
-    offset: (page - 1) * dSize(),
-    limit: dSize(),
+    offset: (page - 1) * PAGE,
   }),
   render: (f, from) => renderDiscover(f, from),
-  size: dSize,
 });
 
 function discoverSearch() {
