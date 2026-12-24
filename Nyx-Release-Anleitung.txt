@@ -1,0 +1,353 @@
+# NYX: Release, Mod und Server
+
+Dieses Dokument beschreibt, wie eine neue Launcher-Version erscheint, wie die Nyx-Mod aktualisiert wird und was bei Änderungen am Cape-Server zu beachten ist. Versionsnummern stehen hier nicht fest drin. Die aktuelle Version liest du immer aus dem Projekt.
+
+Platzhalter:
+- `<ALT>`: aktuelle Version, steht in `app/tauri.conf.json`
+- `<NEU>`: neue Version, die du veröffentlichen willst
+- `<RUN-ID>`: ID des GitHub-Actions-Laufs
+
+Die Befehle sind für bash geschrieben. In fish setzt du Variablen mit `set NAME wert` statt `NAME=wert`.
+
+---
+
+## Pfade und Konten
+
+| Was | Wo |
+|---|---|
+| Repo (GitHub) | `crqzycat/Nyx` |
+| Repo lokal (CachyOS) | `~/RiderProjects/Nyx` |
+| Mod-Projekt lokal | `~/IdeaProjects/Nyx-Mod` |
+| Website | `https://nyx-launcher.at` (ALL-INKL, FTP) |
+| Update-Datei | `https://nyx-launcher.at/latest.json` |
+| Cape-Server | `https://nyx-launcher.at/nyx` (Ordner `nyx/` auf dem Webspace) |
+| Signierschlüssel | `~/.tauri/nyx2.key`, Passwort nur im Passwortmanager |
+
+Schlüssel und Passwort nie in Chat, Screenshot, Repo oder Datei schreiben. `nyx.key` ist alt und darf nicht mehr verwendet werden. Der öffentliche Schlüssel steht in `app/tauri.conf.json` unter `pubkey`. Er muss zu `nyx2.key` passen, sonst können bestehende Installationen nicht mehr aktualisiert werden.
+
+---
+
+## A) Einmalig einrichten
+
+### CachyOS
+```bash
+sudo pacman -S --needed github-cli jq lftp
+gh auth login
+cd ~/RiderProjects/Nyx
+gh secret list
+```
+Erwartet werden die Secrets `TAURI_SIGNING_PRIVATE_KEY` und `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Fehlt eines, setze es (siehe Abschnitt F).
+
+### Windows
+```powershell
+winget install GitHub.cli
+winget install jqlang.jq
+gh auth login
+```
+Git Bash wird mit Git for Windows installiert. Dort muss `jq` erreichbar sein, prüfbar mit `bash -c "command -v jq"`.
+
+---
+
+## B) Neue Launcher-Version veröffentlichen
+
+### 1. Version prüfen und erhöhen
+
+Aktuelle Version auslesen:
+```bash
+cd ~/RiderProjects/Nyx
+ALT=$(jq -r .version app/tauri.conf.json)
+echo "aktuell: $ALT"
+```
+
+Neue Version festlegen. Sie muss höher sein als `$ALT`, sonst erkennt der Updater sie nicht:
+```bash
+NEU=<NEU>        # z. B. die nächste Patch- oder Minor-Nummer
+```
+
+Die Version wird in diesen Dateien gesetzt:
+```bash
+sed -i "s/\"version\": \"$ALT\"/\"version\": \"$NEU\"/" app/tauri.conf.json
+sed -i "s/\"softwareVersion\": \"$ALT\"/\"softwareVersion\": \"$NEU\"/" Web-Nyx/index.html 2>/dev/null
+```
+Die Version im Root-`Cargo.toml` unter `[workspace.package]` wird nicht ausgeliefert. Trotzdem sinnvoll, sie gleich zu halten:
+```bash
+sed -i "0,/^version = \"$ALT\"/s//version = \"$NEU\"/" Cargo.toml
+```
+
+Prüfen:
+```bash
+jq -r .version app/tauri.conf.json
+```
+Die Ausgabe muss `<NEU>` sein.
+
+### 2. Commit und Push
+
+Vorher prüfen, was mitgeht:
+```bash
+git status
+git diff --stat
+```
+Nur Quelldateien committen. `artifacts/`, `build/`, Logs und `target/` gehören nicht hinein.
+```bash
+git add core app Cargo.toml Cargo.lock Web-Nyx 2>/dev/null
+git commit -m "release: $NEU"
+git push
+```
+Gebaut wird nur, was auf GitHub liegt. Uncommittete Änderungen fehlen im Build.
+
+### 3. Build starten
+
+Vor dem Start prüfen, ob noch ein alter Lauf läuft. Er würde den alten Stand bauen:
+```bash
+gh run list --workflow=release.yml -L 3
+```
+Laufende Läufe, die nicht zum aktuellen Stand gehören, abbrechen:
+```bash
+gh run cancel <RUN-ID>
+```
+
+Dann starten:
+```bash
+gh workflow run release.yml --ref main
+sleep 15
+RUN_ID=$(gh run list --workflow=release.yml -L 1 --json databaseId -q '.[0].databaseId')
+echo "$RUN_ID"
+gh run watch "$RUN_ID"
+```
+Der erste Lauf nach einer Änderung an den Abhängigkeiten dauert 20 bis 30 Minuten, danach 10 bis 15 Minuten.
+
+Ende ist erreicht, wenn `completed with 'success'` erscheint. Ist ein Job rot:
+```bash
+gh run view "$RUN_ID"
+gh api --allow-escape-sequences repos/crqzycat/Nyx/actions/jobs/<JOB-ID>/logs > job.log
+grep -n -i "error\|failed\|panic" job.log | head -40
+```
+
+### 4. Artefakte holen
+
+Jeden Typ einzeln holen, sonst bricht der Download mit „file exists“ ab:
+```bash
+rm -rf artifacts
+gh run download "$RUN_ID" -n nyx-windows -D artifacts/nyx-windows
+gh run download "$RUN_ID" -n nyx-linux -D artifacts/nyx-linux
+find artifacts -type f \( -name "*.exe" -o -name "*.msi" -o -name "*.AppImage" \)
+```
+
+### 5. latest.json erzeugen
+
+```bash
+tools/make-latest.sh "$NEU" "<kurze Beschreibung der Neuerungen>" artifacts
+sha256sum artifacts/nyx-windows/nsis/*.exe
+```
+Vor dem Hochladen prüfen:
+- Die Ausgabe enthält `windows-x86_64` **und** `linux-x86_64`.
+- Es gibt keine Warnung „AppImage oder .sig fehlt“.
+- Die Version steht richtig drin.
+
+Fehlt `linux-x86_64`, zuerst den Linux-Job prüfen. Nicht hochladen.
+
+### 6. Website anpassen
+
+In `Web-Nyx/index.html`:
+- Download-Links auf die neuen Dateinamen (`download/Nyx_<NEU>_x64-setup.exe`, `download/Nyx_<NEU>_x64_en-US.msi`, `download/Nyx_<NEU>_amd64.AppImage`)
+- Versionszeilen DE und EN
+- `softwareVersion`
+
+In `defender/index.html`:
+- Versionsnummern und Dateinamen
+- SHA-256 der `.exe` in beiden Blöcken (DE und EN), aus Schritt 5
+
+Ohne den richtigen Hash zeigt die Website eine falsche Prüfsumme an.
+
+### 7. Hochladen per FTP (ALL-INKL)
+
+Die Reihenfolge ist wichtig. `latest.json` kommt zuletzt, damit die Update-Datei nie auf eine Datei zeigt, die noch fehlt. `.sig`-Dateien werden nicht hochgeladen.
+```bash
+lftp -u <FTP-USER> ftp://<FTP-HOST>
+```
+In lftp:
+```
+set ftp:ssl-allow yes
+cd /download
+put artifacts/nyx-windows/nsis/Nyx_<NEU>_x64-setup.exe
+put artifacts/nyx-windows/msi/Nyx_<NEU>_x64_en-US.msi
+put artifacts/nyx-linux/appimage/Nyx_<NEU>_amd64.AppImage
+cd /
+mput index.html
+mirror -R defender defender
+mirror -R css css
+mirror -R js js
+mirror -R legal legal
+put latest.json
+bye
+```
+Das Passwort fragt lftp ab, es gehört nicht in den Befehl.
+
+### 8. Testen
+```bash
+curl -s https://nyx-launcher.at/latest.json | jq '.version, (.platforms | keys)'
+```
+Die Version muss `<NEU>` sein, und `linux-x86_64` und `windows-x86_64` müssen vorhanden sein.
+
+Dann:
+- Eine ältere Version des Launchers starten und auf Updates prüfen.
+- Die heruntergeladene `.exe` mit dem Hash aus defender vergleichen.
+- Download-Buttons und Versionsanzeige auf der Website prüfen.
+
+### 9. Aufräumen
+- Alte Installer in `download/` löschen, sobald das Update funktioniert hat.
+- Lokal `artifacts/` löschen.
+
+---
+
+## C) Nyx-Mod ändern und ausliefern
+
+Die Mod steckt als Jar im Launcher (`core/resources/nyx-mod.jar`). Der Launcher liest die Version direkt aus dieser Jar. Ändert sich die Version, fragt der Launcher beim nächsten Start einmal, ob die neue Mod in alle Fabric-Instanzen soll.
+
+### 1. Mod-Version erhöhen
+
+Im Mod-Projekt in `gradle.properties` steht `mod_version`. Dort hochzählen. Die Mod übernimmt diese Nummer in `fabric.mod.json`.
+
+### 2. Mod bauen
+
+In IntelliJ den Gradle-Task `build` ausführen oder im Terminal:
+```bash
+cd ~/IdeaProjects/Nyx-Mod
+./gradlew build
+ls build/libs/
+```
+Die Jar ist die Datei ohne `-sources` am Ende. Vor dem Kopieren mit dem Client testen (`runClient` oder über den Launcher).
+
+### 3. Jar in den Launcher kopieren
+```bash
+cp ~/IdeaProjects/Nyx-Mod/build/libs/nyx-mod-<MOD-VERSION>.jar ~/RiderProjects/Nyx/core/resources/nyx-mod.jar
+```
+Der Dateiname im Launcher bleibt `nyx-mod.jar`. Den Inhalt liest der Launcher aus.
+
+### 4. Launcher-Version erhöhen und normal veröffentlichen
+
+Ab hier gilt Abschnitt B. Die Mod kommt mit dem neuen Launcher-Release zu den Nutzern.
+
+### Regeln bei Mod-Änderungen
+- Nur die Version in `gradle.properties` ändern, nicht per Hand in `fabric.mod.json`.
+- Nach jeder neuen Jar die Datei in `core/resources/` ersetzen. Sonst liefert der Launcher eine alte Mod aus.
+- Die Mod läuft nur für die Minecraft-Version, die in `core/src/nyx_mod.rs` unter `MC_VERSION` steht. Wechselt die Mod auf eine andere Version, diese Konstante anpassen.
+- Die Jar ist nicht im Repo-Root. Sie liegt in `core/resources/`, dort gehört sie hin.
+
+---
+
+## D) Cape-Server ändern
+
+Der Server besteht aus drei Dateien im Ordner `nyx/` auf dem Webspace:
+- `index.php`: die Logik (Cape ausliefern, hochladen, löschen, Admin-Sperre)
+- `.htaccess`: leitet Anfragen unter `/nyx/` an `index.php` weiter
+- `config.php`: enthält den Admin-Token
+
+Der Ordner `data/` mit den Capes und der Sperrliste wird vom Server selbst geschrieben.
+
+### Regeln
+- `config.php` **nie überschreiben**. Dort steht der Admin-Token.
+- `data/` nie hochladen oder löschen. Sonst sind alle Capes weg.
+- Änderungen an der Schnittstelle müssen abwärtskompatibel sein. Ältere Launcher- und Mod-Versionen laufen noch eine Weile weiter.
+
+### Ablauf bei einer Änderung am Server
+1. Lokal prüfen, dass die PHP-Datei keine Syntaxfehler hat (auf dem Webspace kannst du sie vorher testen, indem du die alte Datei sicherst).
+2. Nur die geänderte Datei hochladen:
+   ```
+   cd /nyx
+   put index.php
+   ```
+3. Testen:
+   ```bash
+   curl -s https://nyx-launcher.at/nyx/health
+   curl -s -o /dev/null -w "%{http_code}\n" https://nyx-launcher.at/nyx/cape/<UUID-OHNE-BINDESTRICHE>
+   ```
+   Erwartet: `{"ok":true}` und für eine vorhandene UUID `200`, für eine fehlende `404`.
+
+### Wenn sich die Schnittstelle ändert
+
+Reihenfolge, wenn Launcher und Mod betroffen sind:
+1. Server zuerst, und zwar so, dass alte Clients weiter funktionieren.
+2. Mod anpassen und ausliefern (Abschnitt C).
+3. Launcher anpassen und veröffentlichen (Abschnitt B).
+
+Betroffene Stellen im Code, damit nichts übersehen wird:
+- Launcher: `core/src/nyx_capes.rs` (Konstante `API_BASE`, Header, Routen)
+- Mod: `capes/CapeFeature.java` (URLs, Statuscodes, ETag)
+- Server: `nyx/index.php` (Routen und Antworten)
+
+---
+
+## E) Fehler und Lösungen
+
+- **`failed to decode secret key: incorrect updater private key password`**: Das Secret `TAURI_SIGNING_PRIVATE_KEY` passt nicht zum Passwort, oder Windows-Zeilenenden stören. Neu setzen:
+  ```bash
+  tr -d '\r' < ~/.tauri/nyx2.key > /tmp/k && gh secret set TAURI_SIGNING_PRIVATE_KEY < /tmp/k && rm /tmp/k
+  ```
+  Danach `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` prüfen oder neu setzen. Anschließend einen **neuen** Lauf starten, die alten Logs gelten nicht mehr.
+- **`webkit2gtk-4.1 was not found`**: Lokal nur im Host-Terminal bauen, nicht im Rider-Terminal der Flatpak-Sandbox.
+- **`signature verification failed` beim Update**: Schlüssel und `latest.json` passen nicht zum `pubkey` in `tauri.conf.json`.
+- **`make-latest.sh` warnt „AppImage oder .sig fehlt“**: Linux-Job prüfen oder den Download aus Schritt 4 wiederholen.
+- **`gh run download` bricht mit „file exists“ ab**: `artifacts/` löschen und die Artefakte einzeln holen.
+- **Nutzer sieht kein Update**: `latest.json` auf dem Server prüfen (Schritt 7, letzte Zeile).
+- **Cape-Upload schlägt fehl**: Fehlertext in der Statusleiste des Launchers lesen. Danach `health` des Servers prüfen.
+
+---
+
+## F) Lokaler Notfallbau
+
+Nur wenn der CI-Lauf nicht geht.
+
+Windows (PowerShell im Ordner `app`):
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $HOME\.tauri\nyx2.key -Raw
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = Read-Host "Passwort"
+cargo tauri build
+```
+
+CachyOS (im Host-Terminal, nicht in der Rider-Sandbox):
+```bash
+cd ~/RiderProjects/Nyx/app
+export TAURI_SIGNING_PRIVATE_KEY="$(cat ~/.tauri/nyx2.key)"
+read -s -p "Passwort: " TAURI_SIGNING_PRIVATE_KEY_PASSWORD; echo
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+cargo tauri build --bundles appimage
+unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+```
+Danach ist nur die AppImage vollständig. Die Windows-Dateien kommen aus dem CI-Lauf.
+
+---
+
+## G) Regeln
+- Schlüssel und Passwort nie in Chat, Screenshot, Repo oder Datei.
+- `nyx.key` nie zum Signieren verwenden.
+- Ein Update wird nur angeboten, wenn kein Spiel läuft. Das ist im Launcher so eingebaut.
+- Die Update-Datei wird beim Start abgefragt. Das steht in der Datenschutzerklärung unter „Hosting und Server-Logs“.
+
+---
+
+## Checkliste
+
+Launcher-Release:
+- [ ] Version in `app/tauri.conf.json` und `Web-Nyx/index.html` erhöht
+- [ ] Commit und Push gemacht, nur Quelldateien dabei
+- [ ] Build auf GitHub: beide Jobs grün
+- [ ] Artefakte einzeln geholt
+- [ ] `make-latest.sh` ausgeführt, beide Plattformen drin
+- [ ] Website angepasst (Links, Versionen, Hash in `defender/`)
+- [ ] `.exe`, `.msi`, `AppImage` (ohne `.sig`) nach `/download/`
+- [ ] `index.html`, `defender/`, `css/`, `js/`, `legal/` nach `/`
+- [ ] `latest.json` zuletzt nach `/`
+- [ ] Update getestet, Prüfsumme verglichen
+
+Mod-Änderung:
+- [ ] `mod_version` in `gradle.properties` erhöht
+- [ ] `./gradlew build` erfolgreich, Client getestet
+- [ ] Jar nach `core/resources/nyx-mod.jar` kopiert
+- [ ] Launcher-Release (siehe oben)
+
+Server-Änderung:
+- [ ] `config.php` und `data/` unangetastet
+- [ ] Nur geänderte Dateien hochgeladen
+- [ ] `health` und Cape-Abruf geprüft
+- [ ] Schnittstelle abwärtskompatibel, oder Mod und Launcher angepasst
