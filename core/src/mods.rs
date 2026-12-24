@@ -257,60 +257,78 @@ pub async fn install(
         .collect();
     let mut added = Vec::new();
     let mut queue = VecDeque::from([(project_id.to_string(), false)]);
+    // Files this call downloaded itself. If the install fails, they are removed again, so no orphan jar stays in mods/.
+    let mut fresh: Vec<PathBuf> = Vec::new();
 
-    while let Some((pid, is_dependency)) = queue.pop_front() {
-        if !seen.insert(pid.clone()) {
-            continue;
-        }
-        let info = modrinth::project(client, &pid).await?;
-        let versions =
-            modrinth::project_versions(client, &pid, Some(&inst.mc_version), kind.loaders(inst.loader)).await?;
-        let Some(version) = modrinth::pick_version(&versions) else {
-            bail!("{} has no {} for Minecraft {}", info.title, kind.label(), inst.mc_version);
-        };
-        let file = version
-            .files
-            .iter()
-            .find(|f| f.primary)
-            .or(version.files.first())
-            .with_context(|| format!("{} has no downloadable file", info.title))?;
-        safe_name(&file.filename)?;
+    let outcome: Result<()> = async {
+        while let Some((pid, is_dependency)) = queue.pop_front() {
+            if !seen.insert(pid.clone()) {
+                continue;
+            }
+            let info = modrinth::project(client, &pid).await?;
+            let versions =
+                modrinth::project_versions(client, &pid, Some(&inst.mc_version), kind.loaders(inst.loader)).await?;
+            let Some(version) = modrinth::pick_version(&versions) else {
+                bail!("{} has no {} for Minecraft {}", info.title, kind.label(), inst.mc_version);
+            };
+            let file = version
+                .files
+                .iter()
+                .find(|f| f.primary)
+                .or(version.files.first())
+                .with_context(|| format!("{} has no downloadable file", info.title))?;
+            safe_name(&file.filename)?;
 
-        download_verified(
-            client,
-            &DownloadTask {
-                url: file.url.clone(),
-                dest: dir.join(&file.filename),
-                sha1: file.hashes.sha1.clone(),
-            },
-        )
-        .await?;
+            let dest = dir.join(&file.filename);
+            let existed = dest.exists();
+            download_verified(
+                client,
+                &DownloadTask {
+                    url: file.url.clone(),
+                    dest: dest.clone(),
+                    sha1: file.hashes.sha1.clone(),
+                },
+            )
+            .await?;
+            if !existed {
+                fresh.push(dest);
+            }
 
-        if kind == Kind::Mod {
-            for dep in version.dependencies.iter().filter(|d| d.dependency_type == "required") {
-                let dep_project = match (&dep.project_id, &dep.version_id) {
-                    (Some(p), _) => Some(p.clone()),
-                    (None, Some(v)) => Some(modrinth::version(client, v).await?.project_id),
-                    (None, None) => None,
-                };
-                if let Some(p) = dep_project {
-                    queue.push_back((p, true));
+            if kind == Kind::Mod {
+                for dep in version.dependencies.iter().filter(|d| d.dependency_type == "required") {
+                    let dep_project = match (&dep.project_id, &dep.version_id) {
+                        (Some(p), _) => Some(p.clone()),
+                        (None, Some(v)) => Some(modrinth::version(client, v).await?.project_id),
+                        (None, None) => None,
+                    };
+                    if let Some(p) = dep_project {
+                        queue.push_back((p, true));
+                    }
                 }
             }
-        }
 
-        let record = InstalledMod {
-            project_id: pid,
-            version_id: version.id.clone(),
-            version_number: version.version_number.clone(),
-            title: info.title,
-            filename: file.filename.clone(),
-            icon_url: info.icon_url,
-            dependency: is_dependency,
-            world: world_owned.clone(),
-        };
-        records.push(record.clone());
-        added.push(record);
+            let record = InstalledMod {
+                project_id: pid,
+                version_id: version.id.clone(),
+                version_number: version.version_number.clone(),
+                title: info.title,
+                filename: file.filename.clone(),
+                icon_url: info.icon_url,
+                dependency: is_dependency,
+                world: world_owned.clone(),
+            };
+            records.push(record.clone());
+            added.push(record);
+        }
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
+
+    if let Err(e) = outcome {
+        for path in fresh {
+            let _ = tokio::fs::remove_file(&path).await;
+        }
+        return Err(e);
     }
 
     save_records(dirs, inst, kind, &records).await?;

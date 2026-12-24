@@ -1,4 +1,3 @@
-
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const win = window.__TAURI__.window.getCurrentWindow();
@@ -115,8 +114,8 @@ function coverCss(id) {
 
 async function duplicateInstance(id) {
   const choice = await choiceDialog('Duplicate instance',
-    'Copy the worlds as well? Without worlds the copy has the mods, settings and server list only. Worlds are copied first and removed again, so many large worlds take longer.',
-    [['settings', 'Without worlds'], ['all', 'With worlds', 'primary']]);
+      'Copy the worlds as well? Without worlds the copy has the mods, settings and server list only. Worlds are copied first and removed again, so many large worlds take longer.',
+      [['settings', 'Without worlds'], ['all', 'With worlds', 'primary']]);
   if (!choice) return;
   setStatus('Copying instance…');
   try {
@@ -252,14 +251,14 @@ function renderAccounts() {
   if (!list.length) box.append(el('p', { className: 'note', textContent: 'No account yet. Without one the game starts offline as "Player".' }));
   for (const a of list) {
     box.append(el('div', { className: 'item' },
-      headEl(a),
-      el('div', { className: 'grow' },
-        el('div', { className: 't', textContent: a.name }),
-        el('div', { className: 'd', textContent: (a.kind === 'microsoft' ? 'Microsoft' : tr('Offline')) + (a.needs_login ? ' · ' + tr('sign in again') : '') })),
-      a.active
-        ? el('span', { className: 'chip', textContent: 'In use' })
-        : el('button', { className: 'm-btn', textContent: 'Use', onclick: () => useAccount(a.id) }),
-      el('button', { className: 'm-icon-btn del', title: 'Remove', onclick: () => removeAccount(a) }, svg(ICON_TRASH))));
+        headEl(a),
+        el('div', { className: 'grow' },
+            el('div', { className: 't', textContent: a.name }),
+            el('div', { className: 'd', textContent: (a.kind === 'microsoft' ? 'Microsoft' : tr('Offline')) + (a.needs_login ? ' · ' + tr('sign in again') : '') })),
+        a.active
+            ? el('span', { className: 'chip', textContent: 'In use' })
+            : el('button', { className: 'm-btn', textContent: 'Use', onclick: () => useAccount(a.id) }),
+        el('button', { className: 'm-icon-btn del', title: 'Remove', onclick: () => removeAccount(a) }, svg(ICON_TRASH))));
   }
   const home = $('#homeTitle');
   if (home) home.textContent = active ? t('Welcome back, {0}', [active.name]) : tr('Welcome back');
@@ -279,16 +278,16 @@ async function showAccount() {
 function renderAccPop() {
   const pop = $('#accPop');
   pop.replaceChildren(
-    el('div', { className: 'ap-label', textContent: 'Playing as' }),
-    ...accountList.map((a) => el('div', { className: 'ap-row', onclick: () => useAccount(a.id) },
-      el('span', { className: 'ap-radio' + (a.active ? ' on' : '') }),
-      headEl(a),
-      el('span', { className: 'ap-name', textContent: a.name }),
-      el('button', { className: 'm-icon-btn del', title: 'Remove', onclick: (e) => { e.stopPropagation(); removeAccount(a); } }, svg(ICON_TRASH)))),
-    ...(accountList.length ? [] : [el('div', { className: 'note', textContent: 'No account yet.' })]),
-    el('button', { className: 'ap-add', textContent: '+ Add Microsoft account', onclick: () => { pop.hidden = true; addMicrosoftAccount(); } }),
-    el('button', { className: 'ap-add', textContent: '+ Add offline account', onclick: () => { pop.hidden = true; $('#offPopName').value = ''; $('#offlineDialog').showModal(); } }),
-    el('button', { className: 'link', textContent: 'Manage accounts', onclick: () => { pop.hidden = true; showTab('settings'); document.querySelector('.stab[data-set=account]').click(); } }));
+      el('div', { className: 'ap-label', textContent: 'Playing as' }),
+      ...accountList.map((a) => el('div', { className: 'ap-row', onclick: () => useAccount(a.id) },
+          el('span', { className: 'ap-radio' + (a.active ? ' on' : '') }),
+          headEl(a),
+          el('span', { className: 'ap-name', textContent: a.name }),
+          el('button', { className: 'm-icon-btn del', title: 'Remove', onclick: (e) => { e.stopPropagation(); removeAccount(a); } }, svg(ICON_TRASH)))),
+      ...(accountList.length ? [] : [el('div', { className: 'note', textContent: 'No account yet.' })]),
+      el('button', { className: 'ap-add', textContent: '+ Add Microsoft account', onclick: () => { pop.hidden = true; addMicrosoftAccount(); } }),
+      el('button', { className: 'ap-add', textContent: '+ Add offline account', onclick: () => { pop.hidden = true; $('#offPopName').value = ''; $('#offlineDialog').showModal(); } }),
+      el('button', { className: 'link', textContent: 'Manage accounts', onclick: () => { pop.hidden = true; showTab('settings'); document.querySelector('.stab[data-set=account]').click(); } }));
 }
 
 $('#avatar').onclick = () => {
@@ -510,8 +509,8 @@ async function openDetail(id) {
   const loader = loaderLabel(current);
   $('#dName').textContent = current.name;
   $('#dChips').replaceChildren(
-    el('span', { className: 'chip', textContent: current.mc_version }),
-    el('span', { className: 'chip', textContent: loader }));
+      el('span', { className: 'chip', textContent: current.mc_version }),
+      el('span', { className: 'chip', textContent: loader }));
   $('#minMem').value = current.min_mem_mb;
   $('#maxMem').value = current.max_mem_mb;
   $('#jvmArgs').value = current.extra_jvm_args.join(' ');
@@ -606,15 +605,15 @@ function renderInstalled() {
     if (hasUpdate(m)) actions.push(el('button', { className: 'primary small', textContent: 'Update', title: 'Update to ' + info.version_number, onclick: () => updateOne(m, info) }));
     if (m.project_id || info) actions.push(el('button', { className: 'del-btn', textContent: '⋯', title: 'Choose version', onclick: () => openVersions(m) }));
     box.append(el('div', { className: 'item' + (m.enabled ? '' : ' off') },
-      icon(m.icon_url),
-      el('div', { className: 'grow' },
-        el('div', { className: 't', textContent: name }),
-        el('div', { className: 'd', textContent: m.dependency ? 'dependency' : m.filename })),
-      ...actions,
-      el('label', { className: 'switch', title: m.enabled ? 'Disable' : 'Enable' },
-        el('input', { type: 'checkbox', checked: m.enabled, onchange: (e) => toggleMod(m.filename, e.target.checked) }),
-        el('span', { className: 'slider' })),
-      el('button', { className: 'del-btn', textContent: '✕', title: 'Remove', onclick: () => removeMod(m, name) })));
+        icon(m.icon_url),
+        el('div', { className: 'grow' },
+            el('div', { className: 't', textContent: name }),
+            el('div', { className: 'd', textContent: m.dependency ? 'dependency' : m.filename })),
+        ...actions,
+        el('label', { className: 'switch', title: m.enabled ? 'Disable' : 'Enable' },
+            el('input', { type: 'checkbox', checked: m.enabled, onchange: (e) => toggleMod(m.filename, e.target.checked) }),
+            el('span', { className: 'slider' })),
+        el('button', { className: 'del-btn', textContent: '✕', title: 'Remove', onclick: () => removeMod(m, name) })));
   }
   const n = installedMods.filter(hasUpdate).length;
   $('#updateAll').style.display = n ? 'inline-block' : 'none';
@@ -675,18 +674,18 @@ async function openVersions(m) {
   box.replaceChildren(...versions.map((v) => {
     const isCurrent = v.id === currentId;
     return el('div', { className: 'item' },
-      el('div', { className: 'grow' },
-        el('div', { className: 't', textContent: v.version_number }),
-        el('div', { className: 'd', textContent: `${v.version_type} · ${v.date_published.slice(0, 10)}` })),
-      el('button', {
-        className: 'primary small', textContent: isCurrent ? 'Current' : 'Install', disabled: isCurrent,
-        onclick: async () => {
-          $('#versionDialog').close();
-          setStatus(t('Installing {0} {1}…', [modName(m), v.version_number]));
-          if (await setVersion(m, v.id, base)) setStatus(t('{0} is now {1}', [modName(m), v.version_number]));
-          if (!stale(base)) { await loadInstalled(); checkUpdates(); }
-        },
-      }));
+        el('div', { className: 'grow' },
+            el('div', { className: 't', textContent: v.version_number }),
+            el('div', { className: 'd', textContent: `${v.version_type} · ${v.date_published.slice(0, 10)}` })),
+        el('button', {
+          className: 'primary small', textContent: isCurrent ? 'Current' : 'Install', disabled: isCurrent,
+          onclick: async () => {
+            $('#versionDialog').close();
+            setStatus(t('Installing {0} {1}…', [modName(m), v.version_number]));
+            if (await setVersion(m, v.id, base)) setStatus(t('{0} is now {1}', [modName(m), v.version_number]));
+            if (!stale(base)) { await loadInstalled(); checkUpdates(); }
+          },
+        }));
   }));
 }
 $('#versionClose').onclick = () => $('#versionDialog').close();
@@ -724,12 +723,12 @@ function renderResults(from = 0) {
     const btn = el('button', { className: 'primary small', textContent: label, disabled: label !== 'Install' });
     btn.onclick = () => installMod(h);
     box.append(el('div', { className: 'item' },
-      icon(h.icon_url),
-      el('div', { className: 'grow' },
-        el('div', { className: 't', textContent: h.title }),
-        el('div', { className: 'd', textContent: h.description })),
-      ...(favKindOk(ctx().kind) ? [favStar(h, ctx().kind)] : []),
-      btn));
+        icon(h.icon_url),
+        el('div', { className: 'grow' },
+            el('div', { className: 't', textContent: h.title }),
+            el('div', { className: 'd', textContent: h.description })),
+        ...(favKindOk(ctx().kind) ? [favStar(h, ctx().kind)] : []),
+        btn));
   }
   f.finish(box, $('#modPager'));
 }
@@ -866,17 +865,17 @@ async function showLaunchers() {
     for (const i of l.instances) {
       const loader = i.loader === 'vanilla' ? 'Vanilla' : `${LOADER_NAMES[i.loader] || i.loader}${i.loader_version ? ' ' + i.loader_version : ''}`;
       box.append(el('div', { className: 'item' },
-        el('div', { className: 'icon home-icon', style: coverStyle(i.name), textContent: (i.name[0] || '?').toUpperCase() }),
-        el('div', { className: 'grow' },
-          el('div', { className: 't', textContent: i.name }),
-          el('div', { className: 'd', textContent: `${i.mc_version} · ${loader}` })),
-        el('button', {
-          className: 'primary small', textContent: 'Import',
-          onclick: () => {
-            $('#importDialog').close();
-            runImport(t('Copying {0}… this can take a while', [i.name]), () => invoke('import_external', { launcher: l.name, gameDir: i.game_dir, extra: impExtra }), { sync: false });
-          },
-        })));
+          el('div', { className: 'icon home-icon', style: coverStyle(i.name), textContent: (i.name[0] || '?').toUpperCase() }),
+          el('div', { className: 'grow' },
+              el('div', { className: 't', textContent: i.name }),
+              el('div', { className: 'd', textContent: `${i.mc_version} · ${loader}` })),
+          el('button', {
+            className: 'primary small', textContent: 'Import',
+            onclick: () => {
+              $('#importDialog').close();
+              runImport(t('Copying {0}… this can take a while', [i.name]), () => invoke('import_external', { launcher: l.name, gameDir: i.game_dir, extra: impExtra }), { sync: false });
+            },
+          })));
     }
   }
   if (hidden.length) {
@@ -884,15 +883,15 @@ async function showLaunchers() {
     box.append(el('button', { className: 'link', style: 'margin-top:10px', textContent: 'Why is a launcher missing?', onclick: () => { details.style.display = details.style.display === 'none' ? 'block' : 'none'; } }), details);
   }
   box.append(el('div', { style: 'margin-top:14px' },
-    el('button', {
-      className: 'm-btn', textContent: 'Choose a launcher folder…',
-      title: 'For launchers installed in a custom place: the data folder of the Modrinth App, the Prism/MultiMC folder or the CurseForge instances folder',
-      onclick: async () => {
-        let dir = null;
-        try { dir = await window.__TAURI__.dialog.open({ directory: true, multiple: false }); } catch (e) { setStatus(String(e), true); return; }
-        if (dir) { impExtra = dir; showLaunchers(); }
-      },
-    })));
+      el('button', {
+        className: 'm-btn', textContent: 'Choose a launcher folder…',
+        title: 'For launchers installed in a custom place: the data folder of the Modrinth App, the Prism/MultiMC folder or the CurseForge instances folder',
+        onclick: async () => {
+          let dir = null;
+          try { dir = await window.__TAURI__.dialog.open({ directory: true, multiple: false }); } catch (e) { setStatus(String(e), true); return; }
+          if (dir) { impExtra = dir; showLaunchers(); }
+        },
+      })));
 }
 $('#impLauncher').onclick = showLaunchers;
 
@@ -914,17 +913,17 @@ function renderPacks(f, from = 0) {
   f.begin(box, from);
   if (!f.hits.length) { box.append(noteEl('No modpacks found.')); $('#packPager').replaceChildren(); return; }
   box.append(...f.hits.slice(from).map((h) => el('div', { className: 'item' },
-    icon(h.icon_url),
-    el('div', { className: 'grow' },
-      el('div', { className: 't', textContent: h.title }),
-      el('div', { className: 'd', textContent: h.description })),
-    el('button', {
-      className: 'primary small', textContent: 'Install',
-      onclick: () => {
-        $('#packDialog').close();
-        runImport(t('Downloading {0}…', [h.title]), () => invoke('install_modpack', { projectId: h.project_id }));
-      },
-    }))));
+      icon(h.icon_url),
+      el('div', { className: 'grow' },
+          el('div', { className: 't', textContent: h.title }),
+          el('div', { className: 'd', textContent: h.description })),
+      el('button', {
+        className: 'primary small', textContent: 'Install',
+        onclick: () => {
+          $('#packDialog').close();
+          runImport(t('Downloading {0}…', [h.title]), () => invoke('install_modpack', { projectId: h.project_id }));
+        },
+      }))));
   f.finish(box, $('#packPager'));
 }
 $('#browsePacks').onclick = () => {
@@ -1195,7 +1194,7 @@ async function loadContent({ check }) {
   }
   const kinds = M.filter === 'all' ? M_KINDS : [M.filter];
   const lists = await Promise.all(kinds.map((k) =>
-    invoke('list_mods', mBase(k)).then((l) => l.map((m) => ({ ...m, kind: k }))).catch((e) => { setStatus(String(e), true); return []; })));
+      invoke('list_mods', mBase(k)).then((l) => l.map((m) => ({ ...m, kind: k }))).catch((e) => { setStatus(String(e), true); return []; })));
   if (token !== M.loadId) return;
   M.items = lists.flat().sort((a, b) => mName(a).toLowerCase().localeCompare(mName(b).toLowerCase()));
   renderMRows();
@@ -1208,7 +1207,7 @@ $('#mWorld').onchange = () => { M.world = $('#mWorld').value; M.selected.clear()
 async function checkMUpdates(token) {
   const kinds = [...new Set(M.items.map((m) => m.kind))];
   const results = await Promise.all(kinds.map((k) =>
-    invoke('check_updates', mBase(k)).then((l) => l.map((u) => ({ ...u, kind: k }))).catch(() => [])));
+      invoke('check_updates', mBase(k)).then((l) => l.map((u) => ({ ...u, kind: k }))).catch(() => [])));
   if (token !== M.loadId) return;
   M.updates = {};
   for (const u of results.flat()) M.updates[`${u.kind}:${u.filename}`] = u;
@@ -1243,10 +1242,10 @@ function renderMHead() {
     renderMRows();
   };
   $('#mHead').replaceChildren(
-    el('label', { className: 'm-check' }, all),
-    el('div', { textContent: 'Name' }),
-    ...cols.map((c) => el('div', { className: 'm-col-ver', textContent: M_COLS[c].label })),
-    el('div', { textContent: 'Actions' }));
+      el('label', { className: 'm-check' }, all),
+      el('div', { textContent: 'Name' }),
+      ...cols.map((c) => el('div', { className: 'm-col-ver', textContent: M_COLS[c].label })),
+      el('div', { textContent: 'Actions' }));
 }
 
 function renderMRows(emptyText) {
@@ -1261,8 +1260,8 @@ function renderMRows(emptyText) {
   if (!shown.length) {
     const none = !M.items.length && !emptyText;
     box.append(el('div', { className: 'm-empty' },
-      el('div', { textContent: emptyText || (M.items.length ? 'No matches.' : 'No content added yet.') }),
-      ...(none ? [el('button', { className: 'primary', textContent: 'Add content', onclick: openAdd })] : [])));
+        el('div', { textContent: emptyText || (M.items.length ? 'No matches.' : 'No content added yet.') }),
+        ...(none ? [el('button', { className: 'primary', textContent: 'Add content', onclick: openAdd })] : [])));
   }
   for (const m of shown) {
     const key = mKey(m);
@@ -1272,28 +1271,28 @@ function renderMRows(emptyText) {
     if (m.project_id || info) actions.push(el('button', { className: 'm-icon-btn', title: 'Switch version', onclick: () => mOpenVersions(m) }, svg(ICON_SWAP)));
     if (m.project_id && favKindOk(m.kind)) actions.push(favStar({ project_id: m.project_id, title: mName(m), icon_url: m.icon_url, slug: '' }, m.kind));
     actions.push(el('label', { className: 'switch', title: m.enabled ? 'Disable' : 'Enable' },
-      el('input', { type: 'checkbox', checked: m.enabled, onchange: (e) => mToggle(m, e.target.checked) }),
-      el('span', { className: 'slider' })));
+        el('input', { type: 'checkbox', checked: m.enabled, onchange: (e) => mToggle(m, e.target.checked) }),
+        el('span', { className: 'slider' })));
     actions.push(el('button', { className: 'm-icon-btn del', title: 'Remove', onclick: () => mRemove(m) }, svg(ICON_TRASH)));
 
     const withFile = cols.includes('file');
     const cell = {
       version: () => el('div', { className: 'm-col-ver' },
-        el('div', { className: 't', textContent: m.version_number || (withFile ? '–' : m.filename) }),
-        el('div', { className: 'd', textContent: withFile ? '' : m.filename })),
+          el('div', { className: 't', textContent: m.version_number || (withFile ? '–' : m.filename) }),
+          el('div', { className: 'd', textContent: withFile ? '' : m.filename })),
       file: () => el('div', { className: 'm-col-ver' }, el('div', { className: 't', textContent: m.filename, title: m.filename })),
       type: () => el('div', { className: 'm-col-ver' }, el('div', { className: 't', textContent: KIND_LABEL[m.kind] })),
     };
     box.append(el('div', { className: 'm-row' + (m.enabled ? '' : ' off') },
-      el('label', { className: 'm-check' },
-        el('input', { type: 'checkbox', checked: M.selected.has(key), onchange: (e) => { if (e.target.checked) M.selected.add(key); else M.selected.delete(key); updateMBulk(); } })),
-      el('div', { className: 'm-name' },
-        icon(m.icon_url),
-        el('div', { className: 'grow' },
-          el('div', { className: 't', textContent: mName(m) }),
-          el('div', { className: 'd', textContent: m.dependency ? 'Dependency' : (cols.includes('type') ? '' : KIND_LABEL[m.kind]) }))),
-      ...cols.map((c) => cell[c]()),
-      el('div', { className: 'm-actions' }, ...actions)));
+        el('label', { className: 'm-check' },
+            el('input', { type: 'checkbox', checked: M.selected.has(key), onchange: (e) => { if (e.target.checked) M.selected.add(key); else M.selected.delete(key); updateMBulk(); } })),
+        el('div', { className: 'm-name' },
+            icon(m.icon_url),
+            el('div', { className: 'grow' },
+                el('div', { className: 't', textContent: mName(m) }),
+                el('div', { className: 'd', textContent: m.dependency ? 'Dependency' : (cols.includes('type') ? '' : KIND_LABEL[m.kind]) }))),
+        ...cols.map((c) => cell[c]()),
+        el('div', { className: 'm-actions' }, ...actions)));
   }
 
   const n = M.items.filter(mHasUpdate).length;
@@ -1402,9 +1401,9 @@ function renderModProfiles() {
   const d = MP.data || { active: null, dirty: false, profiles: [] };
   const sel = $('#mProfile');
   sel.replaceChildren(
-    el('option', { value: '', textContent: tr(d.profiles.length ? 'No profile' : 'Mod profiles') }),
-    ...d.profiles.map((p) => el('option', { value: p.name, textContent: `${p.name} (${p.count})${d.active === p.name && d.dirty ? ` · ${tr('changed')}` : ''}` })),
-    el('option', { value: '\u0000new', textContent: tr('+ Save the mods that are on as a new profile…') }));
+      el('option', { value: '', textContent: tr(d.profiles.length ? 'No profile' : 'Mod profiles') }),
+      ...d.profiles.map((p) => el('option', { value: p.name, textContent: `${p.name} (${p.count})${d.active === p.name && d.dirty ? ` · ${tr('changed')}` : ''}` })),
+      el('option', { value: '\u0000new', textContent: tr('+ Save the mods that are on as a new profile…') }));
   sel.value = d.active || '';
   $('#mProfileSave').style.display = d.active ? '' : 'none';
   $('#mProfileSave').disabled = !d.dirty;
@@ -1432,7 +1431,7 @@ $('#mProfile').onchange = async () => {
   }
   if (!value || value === d.active) { renderModProfiles(); return; }
   if (d.active && d.dirty
-    && !(await confirmDialog('Switch the mod profile?', t('You switched mods on or off since you chose "{0}". Those changes are not saved in the profile. Use "Update profile" first to keep them.', [d.active]), 'Switch'))) {
+      && !(await confirmDialog('Switch the mod profile?', t('You switched mods on or off since you chose "{0}". Those changes are not saved in the profile. Use "Update profile" first to keep them.', [d.active]), 'Switch'))) {
     renderModProfiles();
     return;
   }
@@ -1476,9 +1475,9 @@ async function mwSearch(q) {
   const token = ++MW.token;
   MW.q = q;
   const groups = await Promise.all(mwKinds().map((kind) =>
-    invoke('search_mods_page', { id: inst.id, kind, query: q, offset: 0 })
-      .then((r) => ({ kind, hits: r.hits.slice(0, 6) }))
-      .catch((e) => ({ kind, hits: [], error: String(e) }))));
+      invoke('search_mods_page', { id: inst.id, kind, query: q, offset: 0 })
+          .then((r) => ({ kind, hits: r.hits.slice(0, 6) }))
+          .catch((e) => ({ kind, hits: [], error: String(e) }))));
   if (token !== MW.token || !M.inst || M.inst.id !== inst.id) return;
   MW.loading = false;
   MW.groups = groups;
@@ -1501,24 +1500,24 @@ function renderMWeb() {
   if (MW.loading) { box.replaceChildren(noteEl('Searching Modrinth…')); return; }
   const have = new Set(M.items.map((m) => `${m.kind}:${m.project_id}`));
   box.replaceChildren(...MW.groups.map(({ kind, hits, error }) => el('div', { className: 'm-web-group' },
-    el('h4', { className: 'imp-h', textContent: MW_LABELS[kind] || kind }),
-    ...(error ? [noteEl(error)] : hits.length ? [] : [noteEl('Nothing found.')]),
-    ...hits.map((h) => {
-      const key = `${M.inst.id}:${kind}::${h.project_id}`;
-      let label = 'Install';
-      if (have.has(`${kind}:${h.project_id}`)) label = 'Installed';
-      else if (key === BQ.running) label = 'Installing…';
-      else if (BQ.keys.has(key)) label = 'Queued';
-      const btn = el('button', { className: 'primary small', textContent: label, disabled: label !== 'Install', onclick: () => mwInstall(h, kind) });
-      return el('div', { className: 'item' },
-        icon(h.icon_url),
-        el('div', { className: 'grow' },
-          el('div', { className: 't', textContent: h.title }),
-          el('div', { className: 'd', textContent: t('by {0} · {1} downloads', [h.author, fmtCount(h.downloads)]) }),
-          el('div', { className: 'd', textContent: h.description })),
-        btn);
-    }),
-    ...(hits.length ? [el('button', { className: 'm-btn', textContent: 'More results…', onclick: () => { openAdd(); $('#addSearch').value = MW.q; setBKind(kind); } })] : []))));
+      el('h4', { className: 'imp-h', textContent: MW_LABELS[kind] || kind }),
+      ...(error ? [noteEl(error)] : hits.length ? [] : [noteEl('Nothing found.')]),
+      ...hits.map((h) => {
+        const key = `${M.inst.id}:${kind}::${h.project_id}`;
+        let label = 'Install';
+        if (have.has(`${kind}:${h.project_id}`)) label = 'Installed';
+        else if (key === BQ.running) label = 'Installing…';
+        else if (BQ.keys.has(key)) label = 'Queued';
+        const btn = el('button', { className: 'primary small', textContent: label, disabled: label !== 'Install', onclick: () => mwInstall(h, kind) });
+        return el('div', { className: 'item' },
+            icon(h.icon_url),
+            el('div', { className: 'grow' },
+                el('div', { className: 't', textContent: h.title }),
+                el('div', { className: 'd', textContent: t('by {0} · {1} downloads', [h.author, fmtCount(h.downloads)]) }),
+                el('div', { className: 'd', textContent: h.description })),
+            btn);
+      }),
+      ...(hits.length ? [el('button', { className: 'm-btn', textContent: 'More results…', onclick: () => { openAdd(); $('#addSearch').value = MW.q; setBKind(kind); } })] : []))));
 }
 
 async function mOpenVersions(m) {
@@ -1542,19 +1541,19 @@ async function mOpenVersions(m) {
   box.replaceChildren(...versions.map((v) => {
     const isCurrent = v.id === currentId;
     return el('div', { className: 'item' },
-      el('div', { className: 'grow' },
-        el('div', { className: 't', textContent: v.version_number }),
-        el('div', { className: 'd', textContent: `${v.version_type} · ${v.date_published.slice(0, 10)}` })),
-      el('button', {
-        className: 'primary small', textContent: isCurrent ? 'Current' : 'Install', disabled: isCurrent,
-        onclick: async () => {
-          $('#versionDialog').close();
-          setStatus(t('Installing {0} {1}…', [mName(m), v.version_number]));
-          if (await mSetVersion(m, v.id, base)) setStatus(t('{0} is now {1}', [mName(m), v.version_number]));
-          delete M.updates[mKey(m)];
-          if (M.inst && M.inst.id === base.id) loadContent({ check: false });
-        },
-      }));
+        el('div', { className: 'grow' },
+            el('div', { className: 't', textContent: v.version_number }),
+            el('div', { className: 'd', textContent: `${v.version_type} · ${v.date_published.slice(0, 10)}` })),
+        el('button', {
+          className: 'primary small', textContent: isCurrent ? 'Current' : 'Install', disabled: isCurrent,
+          onclick: async () => {
+            $('#versionDialog').close();
+            setStatus(t('Installing {0} {1}…', [mName(m), v.version_number]));
+            if (await mSetVersion(m, v.id, base)) setStatus(t('{0} is now {1}', [mName(m), v.version_number]));
+            delete M.updates[mKey(m)];
+            if (M.inst && M.inst.id === base.id) loadContent({ check: false });
+          },
+        }));
   }));
 }
 
@@ -1576,7 +1575,7 @@ const addFeed = createFeed({
   render: (f, from) => renderBResults(from),
   size: addSize,
 });
-const BQ = { queue: [], keys: new Set(), running: null, busy: false };
+const BQ = { queue: [], keys: new Set(), running: null, busy: false, errors: new Map() };
 const bKey = (h) => `${M.inst.id}:${B.kind}:${B.kind === 'datapack' ? B.world : ''}:${h.project_id}`;
 const bCtx = () => ({ id: M.inst.id, kind: B.kind, world: B.kind === 'datapack' ? B.world : null });
 
@@ -1662,21 +1661,19 @@ function renderBResults(from = 0) {
   f.begin(box, from);
   if (f.loaded && !f.hits.length) box.append(noteEl('Nothing found.'));
   for (const h of f.hits.slice(from)) {
-    const key = bKey(h);
-    let label = 'Install';
-    if (B.installed.has(h.project_id)) label = 'Installed';
-    else if (key === BQ.running) label = 'Installing…';
-    else if (BQ.keys.has(key)) label = 'Queued';
-    const btn = el('button', { className: 'primary small', textContent: label, disabled: label !== 'Install' });
+    const st = bButtonState(h);
+    const btn = el('button', { className: 'primary small', textContent: st.label, disabled: st.disabled });
     btn.onclick = () => bInstall(h);
-    box.append(el('div', { className: 'item' },
-      icon(h.icon_url),
-      el('div', { className: 'grow' },
-        el('div', { className: 't', textContent: h.title }),
-        el('div', { className: 'd', textContent: t('by {0} · {1} downloads', [h.author, fmtCount(h.downloads)]) }),
-        el('div', { className: 'd', textContent: h.description })),
-      ...(favKindOk(B.kind) ? [favStar(h, B.kind)] : []),
-      btn));
+    const row = el('div', { className: 'item' },
+        icon(h.icon_url),
+        el('div', { className: 'grow' },
+            el('div', { className: 't', textContent: h.title }),
+            el('div', { className: 'd', textContent: t('by {0} · {1} downloads', [h.author, fmtCount(h.downloads)]) }),
+            el('div', { className: 'd', textContent: h.description })),
+        ...(favKindOk(B.kind) ? [favStar(h, B.kind)] : []),
+        btn);
+    row._hit = h;
+    box.append(row);
   }
   f.finish(box, $('#addPager'));
 }
@@ -1684,10 +1681,42 @@ function renderBResults(from = 0) {
 function bInstall(h) {
   const key = bKey(h);
   if (BQ.keys.has(key)) return;
+  BQ.errors.delete(key);
   BQ.keys.add(key);
   BQ.queue.push({ key, ...bCtx(), hit: h });
-  renderBResults();
+  paintBButtons();
   bProcess();
+}
+
+// Label and enabled state of one result's button.
+function bButtonState(h) {
+  const key = bKey(h);
+  if (B.installed.has(h.project_id)) return { label: 'Installed', disabled: true };
+  if (key === BQ.running) return { label: 'Installing…', disabled: true };
+  if (BQ.keys.has(key)) return { label: 'Queued', disabled: true };
+  if (BQ.errors.has(key)) return { label: 'Retry', disabled: false };
+  return { label: 'Install', disabled: false };
+}
+
+// Only buttons and the error line change. The rows stay in place, so the list keeps its scroll position.
+function paintBButtons() {
+  for (const row of $('#addResults').querySelectorAll('.item')) {
+    const h = row._hit;
+    if (!h) continue;
+    const btn = row.querySelector('button.primary');
+    if (!btn) continue;
+    const st = bButtonState(h);
+    btn.textContent = st.label;
+    btn.disabled = st.disabled;
+    const msg = BQ.errors.get(bKey(h));
+    let err = row.querySelector('.err');
+    if (msg && !err) {
+      err = el('div', { className: 'd err' });
+      row.querySelector('.grow').append(err);
+    }
+    if (msg) err.textContent = msg;
+    else if (err) err.remove();
+  }
 }
 
 async function bProcess() {
@@ -1698,11 +1727,12 @@ async function bProcess() {
     BQ.running = item.key;
     const waiting = BQ.queue.length ? t(' ({0} more queued)', [BQ.queue.length]) : '';
     setStatus(t('Installing {0}…{1}', [item.hit.title, waiting]));
-    renderBResults();
+    paintBButtons();
     try {
       const added = await invoke('install_mod', { id: item.id, kind: item.kind, world: item.world, projectId: item.hit.project_id });
       setStatus(added.length ? 'Installed ' + added.map((m) => m.title).join(', ') : 'Already installed');
     } catch (e) {
+      BQ.errors.set(item.key, String(e));
       setStatus(t('{0}: {1}', [item.hit.title, e]), true);
     }
     BQ.running = null;
@@ -1711,7 +1741,7 @@ async function bProcess() {
       if (B.kind === item.kind) await loadBInstalled(B.token);
       loadContent({ check: false });
     }
-    renderBResults();
+    paintBButtons();
   }
   BQ.busy = false;
 }
@@ -1733,17 +1763,17 @@ async function loadWorldsTab() {
   const running = !!games[id];
   for (const w of worlds) {
     box.append(el('div', { className: 'w-row' },
-      w.icon ? el('img', { className: 'w-icon', src: w.icon }) : el('div', { className: 'w-icon' }),
-      el('div', { className: 'grow' },
-        el('div', { className: 't', textContent: w.folder }),
-        el('div', { className: 'd', textContent: w.last_modified ? tr('Last played') + ' ' + new Date(w.last_modified * 1000).toLocaleString(locale()) : '' })),
-      el('div', { className: 'm-actions' },
-        el('button', {
-          className: 'primary small', textContent: 'Play', disabled: running,
-          title: running ? 'The instance is already running' : 'Start Minecraft and join this world',
-          onclick: () => play(id, w.folder),
-        }),
-        el('button', { className: 'm-btn', textContent: 'Open folder', onclick: () => invoke('open_world_folder', { id, folder: w.folder }).catch((e) => setStatus(String(e), true)) }))));
+        w.icon ? el('img', { className: 'w-icon', src: w.icon }) : el('div', { className: 'w-icon' }),
+        el('div', { className: 'grow' },
+            el('div', { className: 't', textContent: w.folder }),
+            el('div', { className: 'd', textContent: w.last_modified ? tr('Last played') + ' ' + new Date(w.last_modified * 1000).toLocaleString(locale()) : '' })),
+        el('div', { className: 'm-actions' },
+            el('button', {
+              className: 'primary small', textContent: 'Play', disabled: running,
+              title: running ? 'The instance is already running' : 'Start Minecraft and join this world',
+              onclick: () => play(id, w.folder),
+            }),
+            el('button', { className: 'm-btn', textContent: 'Open folder', onclick: () => invoke('open_world_folder', { id, folder: w.folder }).catch((e) => setStatus(String(e), true)) }))));
   }
 }
 $('#wOpen').onclick = () => invoke('open_path', { id: M.inst.id, rel: 'saves' }).catch((e) => setStatus(String(e), true));
@@ -1785,13 +1815,13 @@ async function loadFilesTab(rel = F.rel) {
   for (const f of list) {
     const path = joinRel(rel, f.name);
     box.append(el('div', { className: 'f-row' + (f.is_dir ? ' dir' : ''), onclick: f.is_dir ? () => loadFilesTab(path) : null },
-      svg(f.is_dir ? ICON_FOLDER : ICON_FILE),
-      el('div', { className: 'grow' }, el('div', { className: 't', textContent: f.name, title: f.name })),
-      el('div', { className: 'd f-size', textContent: f.is_dir ? '' : fmtSize(f.size) }),
-      el('div', { className: 'd f-date', textContent: f.modified ? new Date(f.modified * 1000).toLocaleDateString(locale()) : '' }),
-      el('div', { className: 'm-actions' },
-        el('button', { className: 'm-icon-btn', title: 'Show in Explorer', onclick: (e) => { e.stopPropagation(); invoke('open_path', { id, rel: path }).catch((err) => setStatus(String(err), true)); } }, svg(ICON_OPEN)),
-        el('button', { className: 'm-icon-btn del', title: 'Delete', onclick: (e) => { e.stopPropagation(); deleteFile(rel, f); } }, svg(ICON_TRASH)))));
+        svg(f.is_dir ? ICON_FOLDER : ICON_FILE),
+        el('div', { className: 'grow' }, el('div', { className: 't', textContent: f.name, title: f.name })),
+        el('div', { className: 'd f-size', textContent: f.is_dir ? '' : fmtSize(f.size) }),
+        el('div', { className: 'd f-date', textContent: f.modified ? new Date(f.modified * 1000).toLocaleDateString(locale()) : '' }),
+        el('div', { className: 'm-actions' },
+            el('button', { className: 'm-icon-btn', title: 'Show in Explorer', onclick: (e) => { e.stopPropagation(); invoke('open_path', { id, rel: path }).catch((err) => setStatus(String(err), true)); } }, svg(ICON_OPEN)),
+            el('button', { className: 'm-icon-btn del', title: 'Delete', onclick: (e) => { e.stopPropagation(); deleteFile(rel, f); } }, svg(ICON_TRASH)))));
   }
 }
 
@@ -1845,8 +1875,8 @@ async function updateJavaInfo(version) {
   const parts = [];
   if (need) parts.push(t('Minecraft {0} needs Java {1} or newer.', [version, need]));
   parts.push(custom
-    ? t('You chose your own Java in Settings > General ({0}). Nyx uses it for every instance, so it must be Java {1} or newer for this one.', [custom, need || '?'])
-    : t('Nyx picks or downloads the right Java for this version automatically. You do not have to install anything.'));
+      ? t('You chose your own Java in Settings > General ({0}). Nyx uses it for every instance, so it must be Java {1} or newer for this one.', [custom, need || '?'])
+      : t('Nyx picks or downloads the right Java for this version automatically. You do not have to install anything.'));
   box.textContent = parts.join(' ');
 }
 
@@ -1888,8 +1918,8 @@ async function fillOLoaderVersions(token) {
   const i = M.inst;
   const pinned = i.loader === loader && $('#oVersion').value === i.mc_version ? i.loader_version : null;
   $('#oLoaderVer').replaceChildren(
-    el('option', { value: '', textContent: 'Newest (chosen at launch)' }),
-    ...list.map((v) => el('option', { value: v, textContent: v })));
+      el('option', { value: '', textContent: 'Newest (chosen at launch)' }),
+      ...list.map((v) => el('option', { value: v, textContent: v })));
   $('#oLoaderVer').value = pinned && list.includes(pinned) ? pinned : '';
 }
 $('#oLoader').onchange = () => fillOVersions($('#oVersion').value, ++installToken);
@@ -1995,10 +2025,10 @@ async function checkPackUpdate() {
   try { info = await invoke('check_modpack_update', { id }); } catch (e) { return; }
   if (!info || !M.inst || M.inst.id !== id) return;
   banner.replaceChildren(
-    el('div', { className: 'grow' },
-      el('strong', { textContent: t('{0}: update available', [info.title]) }),
-      el('div', { className: 'd', textContent: t('{0} → {1}. Your worlds and the mods you added yourself stay.', [info.current, info.latest]) })),
-    el('button', { className: 'primary small', textContent: 'Update modpack', onclick: () => runModpackUpdate(M.inst) }));
+      el('div', { className: 'grow' },
+          el('strong', { textContent: t('{0}: update available', [info.title]) }),
+          el('div', { className: 'd', textContent: t('{0} → {1}. Your worlds and the mods you added yourself stay.', [info.current, info.latest]) })),
+      el('button', { className: 'primary small', textContent: 'Update modpack', onclick: () => runModpackUpdate(M.inst) }));
   banner.style.display = 'flex';
 }
 
@@ -2010,7 +2040,7 @@ async function runModpackUpdate(inst, { confirmed = false } = {}) {
     const answer = await showPackChanges(inst);
     if (answer === 'cancel') return;
     if (answer === 'unavailable'
-      && !(await confirmDialog(t('Update "{0}"?', [inst.name]), 'Files of the old pack version are replaced or removed. Worlds and mods you added yourself stay.', 'Update', 'update'))) return;
+        && !(await confirmDialog(t('Update "{0}"?', [inst.name]), 'Files of the old pack version are replaced or removed. Worlds and mods you added yourself stay.', 'Update', 'update'))) return;
   }
   setImporting(true);
   setStatus('Updating the modpack…');
@@ -2066,11 +2096,11 @@ function renderPackChanges(c) {
   $('#pcTitle').textContent = t('{0}: {1} → {2}', [c.title || '', c.from, c.to]);
   $('#pcSub').textContent = t('{0} mods added, {1} changed, {2} removed. {3} other files change.', [m.added.length, m.changed.length, m.removed.length, files]);
   $('#pcWarn').textContent = c.game.some((g) => g.name === 'Minecraft')
-    ? tr('The Minecraft version changes. Mods you added yourself may not work with the new version.')
-    : (c.game.length ? tr('The mod loader changes. Mods you added yourself may need a new version.') : '');
+      ? tr('The Minecraft version changes. Mods you added yourself may not work with the new version.')
+      : (c.game.length ? tr('The mod loader changes. Mods you added yourself may need a new version.') : '');
   const section = (title, rows, open = false) => (rows.length
-    ? el('details', { open }, el('summary', { textContent: `${tr(title)} (${rows.length})` }), ...rows)
-    : null);
+      ? el('details', { open }, el('summary', { textContent: `${tr(title)} (${rows.length})` }), ...rows)
+      : null);
   const row = (name, detail) => el('div', { className: 'sync-row' }, el('strong', { textContent: name }), ' ', el('span', { className: 'note', textContent: detail || '' }));
   const fileRows = (x) => [
     ...x.items.map((p) => row(p.replace(/^(client-|server-)?overrides\//, ''))),
@@ -2134,14 +2164,14 @@ function packHintDialog(inst, info) {
 // ---------- Modrinth search rows (Home and Discover) ----------
 function hitRow(h, type, onInstall) {
   return el('div', { className: 'item' },
-    icon(h.icon_url),
-    el('div', { className: 'grow' },
-      el('div', { className: 't', textContent: h.title }),
-      el('div', { className: 'd', textContent: t('by {0} · {1} downloads', [h.author, fmtCount(h.downloads)]) }),
-      el('div', { className: 'd', textContent: h.description })),
-    ...(favKindOk(type) ? [favStar(h, type)] : []),
-    el('button', { className: 'm-btn', textContent: 'View', onclick: () => invoke('open_url', { url: `https://modrinth.com/${type}/${h.slug}` }).catch((e) => setStatus(String(e), true)) }),
-    el('button', { className: 'primary small', textContent: 'Install', onclick: () => onInstall(h) }));
+      icon(h.icon_url),
+      el('div', { className: 'grow' },
+          el('div', { className: 't', textContent: h.title }),
+          el('div', { className: 'd', textContent: t('by {0} · {1} downloads', [h.author, fmtCount(h.downloads)]) }),
+          el('div', { className: 'd', textContent: h.description })),
+      ...(favKindOk(type) ? [favStar(h, type)] : []),
+      el('button', { className: 'm-btn', textContent: 'View', onclick: () => invoke('open_url', { url: `https://modrinth.com/${type}/${h.slug}` }).catch((e) => setStatus(String(e), true)) }),
+      el('button', { className: 'primary small', textContent: 'Install', onclick: () => onInstall(h) }));
 }
 
 const installModpackFrom = (h) => runImport(t('Downloading {0}…', [h.title]), () => invoke('install_modpack', { projectId: h.project_id }));
@@ -2168,11 +2198,11 @@ async function loadHome() {
       names[i.id] = i.name;
       const played = i.last_played ? ' · ' + t('played {0}', [new Date(i.last_played * 1000).toLocaleDateString(locale())]) : '';
       box.append(el('div', { className: 'item', onclick: () => openDetail(i.id), style: 'cursor:pointer' },
-        el('div', { className: 'icon home-icon', style: coverCss(i.id), textContent: icons[i.id] ? '' : (i.name[0] || '?').toUpperCase() }),
-        el('div', { className: 'grow' },
-          el('div', { className: 't', textContent: i.name }),
-          el('div', { className: 'd', textContent: `${i.mc_version} · ${loaderLabel(i)}${played}` })),
-        playButton(i.id)));
+          el('div', { className: 'icon home-icon', style: coverCss(i.id), textContent: icons[i.id] ? '' : (i.name[0] || '?').toUpperCase() }),
+          el('div', { className: 'grow' },
+              el('div', { className: 't', textContent: i.name }),
+              el('div', { className: 'd', textContent: `${i.mc_version} · ${loaderLabel(i)}${played}` })),
+          playButton(i.id)));
     }
     updateButtons();
   }
@@ -2189,11 +2219,11 @@ function renderHomeFavs(list) {
   for (const i of favs) {
     names[i.id] = i.name;
     box.append(el('div', { className: 'item', onclick: () => openDetail(i.id), style: 'cursor:pointer' },
-      el('div', { className: 'icon home-icon', style: coverCss(i.id), textContent: icons[i.id] ? '' : (i.name[0] || '?').toUpperCase() }),
-      el('div', { className: 'grow' },
-        el('div', { className: 't', textContent: i.name }),
-        el('div', { className: 'd', textContent: `${i.mc_version} · ${loaderLabel(i)}` })),
-      playButton(i.id)));
+        el('div', { className: 'icon home-icon', style: coverCss(i.id), textContent: icons[i.id] ? '' : (i.name[0] || '?').toUpperCase() }),
+        el('div', { className: 'grow' },
+            el('div', { className: 't', textContent: i.name }),
+            el('div', { className: 'd', textContent: `${i.mc_version} · ${loaderLabel(i)}` })),
+        playButton(i.id)));
   }
   updateButtons();
 }
@@ -2204,9 +2234,9 @@ async function loadHomeStats(list) {
   const week = sessions.filter((s) => s.start >= Date.now() / 1000 - 7 * 86400);
   const card = (v, k) => el('div', { className: 'stat-card' }, el('div', { className: 'v', textContent: v }), el('div', { className: 'k', textContent: k }));
   $('#homeStats').replaceChildren(
-    card(fmtDur(week.reduce((a, s) => a + s.secs, 0)), 'Last 7 days'),
-    card(String(week.length), 'Sessions'),
-    card(fmtDur(list.reduce((a, i) => a + (i.played_secs || 0), 0)), 'Total playtime'));
+      card(fmtDur(week.reduce((a, s) => a + s.secs, 0)), 'Last 7 days'),
+      card(String(week.length), 'Sessions'),
+      card(fmtDur(list.reduce((a, i) => a + (i.played_secs || 0), 0)), 'Total playtime'));
 }
 $('#homeStatsMore').onclick = () => showTab('stats');
 
@@ -2267,12 +2297,12 @@ function renderUpdateRows(rows) {
     if (pack) parts.push(t('Modpack {0} → {1}', [pack.current, pack.latest]));
     if (count) parts.push(count === 1 ? t('{0} content update', [count]) : t('{0} content updates', [count]));
     box.append(el('div', { className: 'item' },
-      el('div', { className: 'icon home-icon', style: coverCss(i.id), textContent: icons[i.id] ? '' : (i.name[0] || '?').toUpperCase() }),
-      el('div', { className: 'grow' },
-        el('div', { className: 't', textContent: i.name }),
-        el('div', { className: 'd', textContent: parts.join(' · ') })),
-      ...(pack ? [el('button', { className: 'primary small', textContent: 'Update modpack', onclick: () => runModpackUpdate(i) })] : []),
-      el('button', { className: 'm-btn', textContent: 'Open', onclick: () => openDetail(i.id) })));
+        el('div', { className: 'icon home-icon', style: coverCss(i.id), textContent: icons[i.id] ? '' : (i.name[0] || '?').toUpperCase() }),
+        el('div', { className: 'grow' },
+            el('div', { className: 't', textContent: i.name }),
+            el('div', { className: 'd', textContent: parts.join(' · ') })),
+        ...(pack ? [el('button', { className: 'primary small', textContent: 'Update modpack', onclick: () => runModpackUpdate(i) })] : []),
+        el('button', { className: 'm-btn', textContent: 'Open', onclick: () => openDetail(i.id) })));
   }
 }
 
@@ -2339,8 +2369,8 @@ function renderPagerInto(box, page, total, go, size = PAGE) {
   if (last <= 1) return;
   const nav = (n) => () => go(n);
   box.append(
-    el('button', { className: 'm-btn', textContent: '«', title: 'First page', disabled: page === 1, onclick: nav(1) }),
-    el('button', { className: 'm-btn', textContent: '‹', title: 'Previous page', disabled: page === 1, onclick: nav(page - 1) }));
+      el('button', { className: 'm-btn', textContent: '«', title: 'First page', disabled: page === 1, onclick: nav(1) }),
+      el('button', { className: 'm-btn', textContent: '‹', title: 'Previous page', disabled: page === 1, onclick: nav(page - 1) }));
   const shown = [...new Set([1, last, ...[-2, -1, 0, 1, 2].map((d) => page + d)])].filter((n) => n >= 1 && n <= last).sort((a, b) => a - b);
   let prev = 0;
   for (const n of shown) {
@@ -2349,8 +2379,8 @@ function renderPagerInto(box, page, total, go, size = PAGE) {
     prev = n;
   }
   box.append(
-    el('button', { className: 'm-btn', textContent: '›', title: 'Next page', disabled: page === last, onclick: nav(page + 1) }),
-    el('button', { className: 'm-btn', textContent: '»', title: 'Last page', disabled: page === last, onclick: nav(last) }));
+      el('button', { className: 'm-btn', textContent: '›', title: 'Next page', disabled: page === last, onclick: nav(page + 1) }),
+      el('button', { className: 'm-btn', textContent: '»', title: 'Last page', disabled: page === last, onclick: nav(last) }));
 }
 
 const discoverFeed = createFeed({
@@ -2435,4 +2465,3 @@ $('#idGo').onclick = async () => {
     setStatus(added.length ? t('Installed {0} in {1}', [added.map((m) => m.title).join(', '), where]) : t('{0} is already in {1}', [hit.title, where]));
   } catch (e) { setStatus(t('{0}: {1}', [hit.title, e]), true); }
 };
-
