@@ -78,6 +78,7 @@ function showSettingsTab(name) {
   buildSettingsTabs();
   initSettingsSearch();
   if (settingsSearching) clearSettingsSearch(true);
+  if (settingsTab !== name) $('#setMain').scrollTop = 0;
   settingsTab = name;
   document.querySelectorAll('#setTabs .stab').forEach((b) => b.classList.toggle('active', b.dataset.set === name));
   for (const [id] of SET_TABS) $('#set-' + id).style.display = id === name ? 'block' : 'none';

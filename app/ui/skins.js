@@ -70,12 +70,12 @@ function skinCard({ name, src, slim, inUse, apply, extra = [] }) {
   img.src = src;
   const can = SK.canApply && !!apply;
   const card = el('div', { className: 'skin-card' + (inUse ? ' in-use' : '') },
-    el('div', { className: 'sk-view', title: inUse ? 'In use' : (SK.canApply ? 'Use this skin' : 'Sign in with a Microsoft account to use skins'), onclick: () => { if (can && !inUse) apply(); } }, canvas,
-      ...(inUse ? [el('span', { className: 'sk-badge', textContent: 'In use' })] : [])),
-    el('div', { className: 'sk-name', textContent: name, title: name }),
-    el('div', { className: 'sk-meta' }, el('span', { textContent: slim ? 'Slim' : 'Classic' })),
-    el('div', { className: 'sk-actions' },
-      ...(inUse ? [] : [el('button', { className: 'primary small', textContent: 'Use', disabled: !can, onclick: apply })]), ...extra));
+      el('div', { className: 'sk-view', title: inUse ? 'In use' : (SK.canApply ? 'Use this skin' : 'Sign in with a Microsoft account to use skins'), onclick: () => { if (can && !inUse) apply(); } }, canvas,
+          ...(inUse ? [el('span', { className: 'sk-badge', textContent: 'In use' })] : [])),
+      el('div', { className: 'sk-name', textContent: name, title: name }),
+      el('div', { className: 'sk-meta' }, el('span', { textContent: slim ? 'Slim' : 'Classic' })),
+      el('div', { className: 'sk-actions' },
+          ...(inUse ? [] : [el('button', { className: 'primary small', textContent: 'Use', disabled: !can, onclick: apply })]), ...extra));
   return card;
 }
 
@@ -111,6 +111,7 @@ async function applyDefault(d) {
 }
 
 function afterSkinChange() {
+  renderHeroSkin();
   if (SK.acc) delete heads[SK.acc.uuid];
   SKIN_PREVIEW.cache = {};
   showAccount();
@@ -189,9 +190,9 @@ for (const type of ['dragover', 'drop']) {
 
 function dropZone() {
   const zone = el('div', { className: 'dropzone', tabIndex: 0, role: 'button', onclick: addFromDialog },
-    el('div', { className: 'dz-icon', textContent: '⇪' }),
-    el('div', { className: 't', textContent: 'Drop a skin here or click to browse' }),
-    el('div', { className: 'note', textContent: 'PNG file, 64×64 pixels' }));
+      el('div', { className: 'dz-icon', textContent: '⇪' }),
+      el('div', { className: 't', textContent: 'Drop a skin here or click to browse' }),
+      el('div', { className: 'note', textContent: 'PNG file, 64×64 pixels' }));
   zone.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); addFromDialog(); } };
   zone.ondragover = (e) => { e.preventDefault(); zone.classList.add('over'); };
   zone.ondragleave = () => zone.classList.remove('over');
@@ -204,11 +205,11 @@ function skinSection(key, title, count, cards, emptyText) {
   const collapsed = !!S.data.skins.collapsed[key];
   const wrap = el('div', { className: 'sk-section' + (collapsed ? ' collapsed' : '') });
   const head = el('button', { className: 'sk-head', onclick: () => {
-    S.data.skins.collapsed[key] = !S.data.skins.collapsed[key];
-    wrap.classList.toggle('collapsed', S.data.skins.collapsed[key]);
-    head.setAttribute('aria-expanded', String(!S.data.skins.collapsed[key]));
-    saveSettingsSoon();
-  } }, el('span', { className: 'chev', textContent: '▾' }), el('span', { className: 'sk-title', textContent: title }), el('span', { className: 'count', textContent: `(${count})` }));
+      S.data.skins.collapsed[key] = !S.data.skins.collapsed[key];
+      wrap.classList.toggle('collapsed', S.data.skins.collapsed[key]);
+      head.setAttribute('aria-expanded', String(!S.data.skins.collapsed[key]));
+      saveSettingsSoon();
+    } }, el('span', { className: 'chev', textContent: '▾' }), el('span', { className: 'sk-title', textContent: title }), el('span', { className: 'count', textContent: `(${count})` }));
   head.setAttribute('aria-expanded', String(!collapsed));
   wrap.append(head, el('div', { className: 'skin-grid' }, ...(cards.length ? cards : [el('div', { className: 'lib-empty', textContent: emptyText })])));
   return wrap;
@@ -219,13 +220,13 @@ function renderSkins() {
   if (!box) return;
   box.replaceChildren();
   const sort = el('select', { title: 'Sort by', onchange: (e) => { S.data.skins.sort = e.target.value; saveSettingsSoon(); renderSkins(); } },
-    el('option', { value: 'added', textContent: 'Date added' }), el('option', { value: 'used', textContent: 'Last used' }));
+      el('option', { value: 'added', textContent: 'Date added' }), el('option', { value: 'used', textContent: 'Last used' }));
   sort.value = S.data.skins.sort;
   const bar = el('div', { className: 'lib-toolbar' }, el('label', { className: 'lib-size' }, el('span', { textContent: 'Sort by' }), sort),
-    el('span', { style: 'flex:1' }), el('button', { className: 'm-btn', textContent: 'Steal skin', onclick: stealSkin }));
+      el('span', { style: 'flex:1' }), el('button', { className: 'm-btn', textContent: 'Steal skin', onclick: stealSkin }));
   const mine = sortedSkins().map((e) => {
     const model = el('select', { className: 'sk-model', title: 'Model', onchange: (ev) => setEntryModel(e, ev.target.value) },
-      el('option', { value: 'classic', textContent: 'Classic' }), el('option', { value: 'slim', textContent: 'Slim' }));
+        el('option', { value: 'classic', textContent: 'Classic' }), el('option', { value: 'slim', textContent: 'Slim' }));
     model.value = e.variant;
     return skinCard({
       name: e.name, src: e.image, slim: e.variant === 'slim', inUse: e.id === SK.currentId, apply: () => applyEntry(e),
@@ -236,13 +237,13 @@ function renderSkins() {
   });
   const defaults = (SK.defaults || []).map((d) => skinCard({ name: d.name, src: d.src, slim: d.variant === 'slim', inUse: d.id === SK.currentDefault, apply: () => applyDefault(d) }));
   const notice = !SK.acc ? 'Add an account first (Account tab).'
-    : SK.acc.kind !== 'microsoft' ? 'Offline accounts have no skin. Sign in with a Microsoft account to use skins. You can still collect skins here.' : null;
+      : SK.acc.kind !== 'microsoft' ? 'Offline accounts have no skin. Sign in with a Microsoft account to use skins. You can still collect skins here.' : null;
   box.append(
-    ...(notice ? [el('div', { className: 'note', style: 'margin-bottom:14px', textContent: notice })] : []),
-    capePreviewPanel(), bar, dropZone(),
-    skinSection('your', 'Your skins', mine.length, mine, 'No skins yet. Add one above or steal one from a player.'),
-    skinSection('defaults', 'Default skins', defaults.length, defaults, 'The default skins could not be loaded.'),
-    ...capeSections());
+      ...(notice ? [el('div', { className: 'note', style: 'margin-bottom:14px', textContent: notice })] : []),
+      capePreviewPanel(), bar, dropZone(),
+      skinSection('your', 'Your skins', mine.length, mine, 'No skins yet. Add one above or steal one from a player.'),
+      skinSection('defaults', 'Default skins', defaults.length, defaults, 'The default skins could not be loaded.'),
+      ...capeSections());
 }
 
 async function loadSkins() {
@@ -308,9 +309,9 @@ function skinPreviewFetch(acc) {
   if (SKIN_PREVIEW.cache[acc.uuid]) return Promise.resolve(SKIN_PREVIEW.cache[acc.uuid]);
   if (!SKIN_PREVIEW.inflight[acc.uuid]) {
     SKIN_PREVIEW.inflight[acc.uuid] = invoke('get_skin', { uuid: acc.uuid })
-      .then((url) => { if (url) SKIN_PREVIEW.cache[acc.uuid] = url; return url || null; })
-      .catch(() => null)
-      .finally(() => { delete SKIN_PREVIEW.inflight[acc.uuid]; });
+        .then((url) => { if (url) SKIN_PREVIEW.cache[acc.uuid] = url; return url || null; })
+        .catch(() => null)
+        .finally(() => { delete SKIN_PREVIEW.inflight[acc.uuid]; });
   }
   return SKIN_PREVIEW.inflight[acc.uuid];
 }

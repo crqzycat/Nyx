@@ -1279,12 +1279,15 @@ async fn save_client_id(state: State<'_, AppState>, client_id: String) -> Result
 /// Opens the Microsoft login page in the browser. Only Microsoft addresses are allowed.
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    const ALLOWED: [&str; 5] = [
+    const ALLOWED: [&str; 8] = [
         "https://www.minecraft.net/",
         "https://modrinth.com/",
         "https://www.microsoft.com/",
         "https://microsoft.com/",
         "https://login.microsoftonline.com/",
+        "https://discord.gg/G32Mz8RH5q",
+        "https://buymeacoffee.com/crqzycat",
+        "https://github.com/crqzycat/",
     ];
     if !ALLOWED.iter().any(|p| url.starts_with(p)) || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err("This address is not allowed".into());

@@ -18,11 +18,60 @@
 
   <main>
     <section class="tab active" id="tab-home">
-      <h2 id="homeTitle">Welcome back</h2>
+      <div class="home" id="hero">
+        <div class="home-grid">
+          <div class="home-play">
+            <svg class="logo" viewBox="0 0 300 90" role="img" aria-label="NYX"><defs><linearGradient id="logoFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:color-mix(in srgb, var(--accent2), #fff 70%)"/><stop offset="1" style="stop-color:var(--accent)"/></linearGradient></defs><g fill="url(#logoFill)"><polygon points="0,90 0,0 22,0 70,55 70,0 92,0 92,90 70,90 22,35 22,90"/><polygon points="108,0 134,0 154,30 174,0 200,0 165,50 165,90 143,90 143,50"/><polygon points="208,0 235,0 254,28 273,0 300,0 267,45 300,90 273,90 254,62 235,90 208,90 241,45"/></g></svg>
+            <div class="logo-sub">Minecraft Launcher</div>
+            <div class="hero-ready"><span id="heroVersion"></span><strong id="heroState"></strong></div>
+            <div class="hero-playbar" id="heroPlaybar"></div>
+            <p class="hero-sub" id="heroSub"></p>
+          </div>
+          <div class="home-stage">
+            <span class="name-tag" id="heroName">Sign in</span>
+            <div class="hs-viewer" title="Drag to rotate"><canvas id="heroSkin"></canvas></div>
+          </div>
+          <section class="home-card-box home-cape">
+            <header><h3>Skin and cape</h3></header>
+            <strong>Free Nyx capes</strong>
+            <p>Draw or upload your own. Everyone with the Nyx mod can see it (Fabric 26.3).</p>
+            <button class="primary" data-cape>Create cape</button>
+            <button data-go="skins">Change skin</button>
+          </section>
+          <div class="home-cards">
+            <section class="home-card-box">
+              <header><h3>Recently played</h3><button data-go="instances">View all</button></header>
+              <div class="dock-grid" id="homeDock"></div>
+            </section>
+            <section class="home-card-box">
+              <header><h3>Updates</h3></header>
+              <p>Modpacks, mods and packs in all your instances.</p>
+              <button data-action="updates">Check for updates</button>
+            </section>
+            <section class="home-card-box">
+              <header><h3>This week</h3><button data-go="stats">All statistics</button></header>
+              <strong class="big" id="heroWeek">–</strong>
+              <p>Playtime in the last 7 days</p>
+            </section>
+            <section class="home-card-box">
+              <header><h3>Servers</h3></header>
+              <p>Run your own Minecraft server from Nyx.</p>
+              <button data-go="servers">Open servers</button>
+            </section>
+          </div>
+        </div>
+        <footer class="home-status">
+          <span id="hsRam"></span><span id="hsNet"></span><span class="hs-profile" id="hsProfile"></span>
+          <div class="hs-links"><button data-link="https://discord.gg/G32Mz8RH5q" title="Discord" aria-label="Discord"><svg viewBox="0 0 24 24"><path d="M8 7c3-1 5-1 8 0M7 17c3 1.500 7 1.500 10 0M8.500 5L5 6.500 3 17l5 2 1-2M15.500 5L19 6.500 21 17l-5 2-1-2M9 12h.01M15 12h.01"/></svg></button><button data-link="https://buymeacoffee.com/crqzycat" title="Buy me a coffee" aria-label="Buy me a coffee"><svg viewBox="0 0 24 24"><path d="M4 8h13v6a5 5 0 01-5 5H9a5 5 0 01-5-5zM17 9h2a2.500 2.500 0 010 5h-2M8 2v3M12 2v3"/></svg></button><button data-link="https://github.com/crqzycat/Nyx" title="GitHub" aria-label="GitHub"><svg viewBox="0 0 24 24"><path d="M9 19c-4 1.500-4-2-6-2.500M15 22v-4a3.500 3.500 0 00-1-2.700c3.300-.4 6.500-1.600 6.500-7A5.400 5.400 0 0019 4.700 5 5 0 0018.900 1S17.700.6 15 2.500a13 13 0 00-6 0C6.300.6 5.100 1 5.100 1A5 5 0 005 4.700a5.400 5.400 0 00-1.500 3.700c0 5.300 3.200 6.500 6.500 7A3.500 3.500 0 009 18v4"/></svg></button></div>
+        </footer>
+      </div>
+      <div id="homeWin" hidden role="dialog" aria-label="Updates">
+      <div class="hw-head"><strong>Updates</strong><button id="hwSize" title="Enlarge or shrink">&#9633;</button><button id="hwClose" title="Close">&#10005;</button></div>
+      <div class="hw-grip hw-w" data-grip="w"></div><div class="hw-grip hw-h" data-grip="h"></div><div class="hw-grip hw-wh" data-grip="wh" title="Drag to resize"></div>
       <div id="homeBlocks">
       <div class="home-block" data-section="recent">
         <div class="tab-head"><h3 class="home-h">Jump back in</h3></div>
-        <div class="list" id="homeRecent"></div>
+        <div class="home-row strip" id="homeRecent"></div>
       </div>
       <div class="home-block" data-section="updates">
         <div class="tab-head"><h3 class="home-h">Updates</h3><button class="m-btn" id="homeCheck">Check for updates</button></div>
@@ -34,11 +83,12 @@
       </div>
       <div class="home-block" data-section="favinst">
         <div class="tab-head"><h3 class="home-h">Favorite instances</h3></div>
-        <div class="list" id="homeFavs"></div>
+        <div class="home-row strip" id="homeFavs"></div>
       </div>
       <div class="home-block" data-section="stats">
         <div class="tab-head"><h3 class="home-h">This week</h3><button class="m-btn" id="homeStatsMore">All statistics</button></div>
         <div class="home-stats" id="homeStats"></div>
+      </div>
       </div>
       </div>
     </section>
@@ -690,6 +740,7 @@
 <script src="settings.js"></script>
 <script src="sounds.js"></script>
 <script src="feed.js"></script>
+  <script src="skin3d.js"></script>
 <script src="app.js"></script>
 <script src="filters.js"></script>
 <script src="library.js"></script>
